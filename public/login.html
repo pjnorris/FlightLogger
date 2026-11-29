@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in – Flight log</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-64.png" sizes="64x64" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#0b6286">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+<style>
+body{display:grid;place-items:center;min-height:100vh;padding:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px;width:min(400px,100%);display:flex;flex-direction:column;gap:14px}
+.card form{display:flex;flex-direction:column;gap:12px}
+.card .links{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.card a{color:var(--accent);cursor:pointer}
+.card .ok{color:var(--ok);font-size:14px}
+.card h1{font-size:20px}
+.card .plate{align-self:flex-start;font-size:22px}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="plate">FLIGHT LOG</div>
+  <div id="notice" role="status"></div>
+  <h1 id="title">Sign in</h1>
+  <form id="f" novalidate></form>
+  <div class="links" id="links"></div>
+</div>
+<script src="/login.js"></script>
+</body>
+</html>

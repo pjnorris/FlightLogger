@@ -1,0 +1,209 @@
+import { sortFlights } from '/calc.js';
+import { dayLine } from './dayline.js';
+import {
+  S, addMonth, api, app, activePlanes, activeUsers, defaultPlaneId, newDefaultPlane, cancelAction, confirmDialog, fmtDateTime, form, h, isAdmin, modal, monthLabel, monthNow,
+  optionsOf, planeReg, plane, todayISO, toast, userName,
+} from './common.js';
+
+/* The month and aircraft are remembered in this browser. */
+const KEY = 'fl.calendar';
+const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
+let month = /^\d{4}-\d{2}$/.test(saved.month) ? saved.month : monthNow();
+let planeId = typeof saved.planeId === 'string' ? saved.planeId : '';
+const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ month, planeId })); } catch { /* storage unavailable */ } };
+
+const p2 = (n) => String(n).padStart(2, '0');
+const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function gridDays() {
+  const [y, m] = month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const lead = (first.getDay() + 6) % 7; // Monday first
+  const start = new Date(y, m - 1, 1 - lead);
+  const count = Math.ceil((lead + new Date(y, m, 0).getDate()) / 7) * 7;
+  return Array.from({ length: count }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+}
+
+/** Maintenance items on this aircraft that are overdue or close. */
+function maintenanceWarnings(pid) {
+  const flights = sortFlights(S.flights.filter((f) => f.planeId === pid && f.tachoEnd != null));
+  const tacho = flights.length ? flights[flights.length - 1].tachoEnd : null;
+  const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const out = [];
+  for (const m of S.maintenance.filter((x) => x.planeId === pid && !x.doneAt)) {
+    if (m.dueDate && m.dueDate < todayISO()) out.push({ bad: true, text: `${m.title} was due on ${m.dueDate.split('-').reverse().join('/')}.` });
+    else if (m.dueDate && m.dueDate <= soon) out.push({ bad: false, text: `${m.title} is due on ${m.dueDate.split('-').reverse().join('/')}.` });
+    if (m.dueTachoT10 != null && tacho != null) {
+      const left = m.dueTachoT10 - tacho;
+      if (left <= 0) out.push({ bad: true, text: `${m.title} was due at tacho ${(m.dueTachoT10 / 10).toFixed(1)}.` });
+      else if (left <= 100) out.push({ bad: false, text: `${m.title} is due at tacho ${(m.dueTachoT10 / 10).toFixed(1)}, ${(left / 10).toFixed(1)} h to go.` });
+    }
+  }
+  return out;
+}
+
+export async function render(view) {
+  const planes = activePlanes();
+  const fresh = newDefaultPlane('calendar');
+  if (fresh) planeId = fresh;
+  if (!planes.some((p) => p.id === planeId)) planeId = defaultPlaneId() || planes[0]?.id || '';
+  remember();
+  if (!planeId) {
+    view.append(h('div', 'wrap', h('h1', null, 'Calendar'), h('p', { class: 'muted' }, isAdmin() ? 'Add an aircraft under Settings first.' : 'No aircraft are set up yet.')));
+    return;
+  }
+  const months = [addMonth(month, -1), month, addMonth(month, 1)];
+  const res = await Promise.all(months.map((m) => api(`/api/bookings?month=${m}&plane=${planeId}`)));
+  const seen = new Set();
+  const bookings = res.flatMap((r) => r.bookings).filter((b) => !seen.has(b.id) && seen.add(b.id));
+  const blocks = [...new Map(res.flatMap((r) => r.blocks).map((b) => [b.id, b])).values()];
+
+  const planeSel = h('select', { class: 'compact', 'aria-label': 'Aircraft', onchange: (e) => { planeId = e.target.value; app.rerender(); } },
+    planes.map((p) => h('option', { value: p.id }, p.registration + (p.description ? ' – ' + p.description : ''))));
+  planeSel.value = planeId;
+
+  const warnings = maintenanceWarnings(planeId);
+  const today = todayISO();
+  const grid = h('div', { class: 'cal', role: 'grid', 'aria-label': monthLabel(month) });
+  DOW.forEach((d) => grid.append(h('div', { class: 'dow', role: 'columnheader' }, d)));
+
+  for (const d of gridDays()) {
+    const ds = iso(d), next = iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1));
+    const dayStart = ds + 'T00:00', dayEnd = next + 'T00:00';
+    const items = [];
+    // Availability bar: the 24 hours of the day, coloured where the aircraft is taken.
+    const segs = [], taken = [];
+    const minutesOf = (t, edge) => (t <= dayStart ? 0 : t >= dayEnd ? 1440 : Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)));
+    const addSeg = (b, cls) => { const a = minutesOf(b.start), z = minutesOf(b.end); if (z > a) segs.push(h('i', { class: cls, style: `left:${(a / 14.4).toFixed(2)}%;width:${((z - a) / 14.4).toFixed(2)}%` })); };
+    for (const b of blocks) if (b.start < dayEnd && b.end > dayStart) items.push(h('div', { class: 'chip block', title: b.reason }, 'Unavailable' + (b.reason ? ': ' + b.reason : '')));
+    for (const b of bookings) {
+      if (!(b.start < dayEnd && b.end > dayStart)) continue;
+      addSeg(b, b.kind === 'maintenance' ? 'x' : b.userId === S.me.id ? 'm' : 'b');
+      const from = b.start > dayStart ? b.start.slice(11, 16) : '00:00';
+      const to = b.end < dayEnd ? b.end.slice(11, 16) : '24:00';
+      const mine = b.userId === S.me.id, maint = b.kind === 'maintenance';
+      items.push(h('button', {
+        class: 'chip' + (maint ? ' maint' : mine ? ' mine' : ''), type: 'button', title: b.notes || '',
+        'aria-label': `${maint ? 'Maintenance, ' : ''}${userName(b.userId)}${b.instructorId ? ' with instructor ' + userName(b.instructorId) : ''} ${from} to ${to} on ${ds}`,
+        onclick: (e) => { e.stopPropagation(); openBooking(b); },
+      }, h('span', 't', `${from}–${to} `), maint ? 'Maintenance · ' + userName(b.userId) : userName(b.userId) + (b.instructorId ? ' + ' + userName(b.instructorId) : '')));
+    }
+    for (const b of blocks) if (b.start < dayEnd && b.end > dayStart) addSeg(b, 'u');
+    const summary = items.length ? 'Taken part of the day, grey is free' : 'Free all day';
+    const out = !ds.startsWith(month);
+    const past = ds < today; // history: bookings can be viewed, nothing new can be made here
+    const cell = h('div', {
+      class: 'day' + (out ? ' out' : '') + (past ? ' past' : '') + (ds === today ? ' today' : '') + (items.length ? '' : ' empty-day'),
+      role: 'gridcell', tabindex: '-1', 'aria-disabled': past ? 'true' : null, onclick: past ? null : () => openBooking(null, ds),
+    }, h('span', { class: 'num', 'data-dow': DAY_NAMES[(d.getDay() + 6) % 7] }, String(d.getDate())),
+      h('div', { class: 'avail', 'aria-hidden': 'true', title: summary }, segs), items);
+    grid.append(cell);
+  }
+
+  view.append(h('div', 'wrap',
+    h('header', 'page-head', h('h1', null, 'Calendar'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, todayISO()) }, 'Book the aircraft')),
+    h('div', 'bar',
+      h('div', 'month-nav',
+        h('button', { class: 'btn small', type: 'button', 'aria-label': 'Previous month', onclick: () => { month = addMonth(month, -1); app.rerender(); } }, '‹'),
+        h('span', { class: 'label', 'aria-live': 'polite' }, monthLabel(month)),
+        h('button', { class: 'btn small', type: 'button', 'aria-label': 'Next month', onclick: () => { month = addMonth(month, 1); app.rerender(); } }, '›'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => { month = monthNow(); app.rerender(); } }, 'Today')),
+      h('span', 'grow'), planeSel),
+    warnings.map((w) => h('div', { class: 'banner' + (w.bad ? ' bad' : '') }, h('b', null, planeReg(planeId)), w.text)),
+    grid,
+    h('div', 'legend', h('span', null, h('i'), 'Booked'), h('span', null, h('i', 'mine'), 'Your booking'), h('span', null, h('i', 'maint'), 'Maintenance'), h('span', null, h('i', 'block'), 'Aircraft unavailable'),
+      h('span', null, 'The bar in each day is its 24 hours: coloured is taken, grey is free.'), h('span', null, 'Click a day to book it, or a booking to see or change it.'))));
+}
+
+const dayLong = (dt) => new Date(dt.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const dayShort = (dt) => new Date(dt.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+/** "Sunday 7 June 2026, 09:00 to 12:00", or both days when the booking spans midnight. */
+function whenText(start, end) {
+  if (!start || !end) return '';
+  if (start.slice(0, 10) === end.slice(0, 10)) return `${dayLong(start)}, ${start.slice(11, 16)} to ${end.slice(11, 16)}`;
+  return `${dayShort(start)} ${start.slice(11, 16)} to ${dayShort(end)} ${end.slice(11, 16)}`;
+}
+
+function openBooking(b, date) {
+  const admin = isAdmin();
+  const past = !!b && b.end <= todayISO() + 'T00:00'; // ended before today: view only, for everyone
+  const editable = !past && (!b || admin || b.userId === S.me.id);
+  const planes = activePlanes();
+  const instructors = S.users.filter((u) => (u.id === b?.instructorId) || ((!u.status || u.status === 'active') && u.instructor && u.id !== (b?.userId ?? S.me.id)));
+
+  if (b && !editable) {
+    modal({
+      title: 'Booking', body: h('div', 'stack',
+        h('p', null, h('b', null, userName(b.userId)), past ? ' had ' : ' has ', h('b', null, planeReg(b.planeId)), b.kind === 'maintenance' ? ' down for maintenance.' : ' booked.'),
+        h('p', null, whenText(b.start, b.end)),
+        b.instructorId && h('p', null, 'Instructor: ', h('b', null, userName(b.instructorId))),
+        b.notes && h('p', null, b.notes),
+        past && h('p', { class: 'hint' }, 'This booking is in the past, so it can only be viewed.')),
+      actions: [{ label: 'Close' }],
+    });
+    return;
+  }
+
+  const f = form([
+    { key: 'planeId', label: 'Aircraft', type: 'select', options: optionsOf(planes, (p) => p.registration), value: b?.planeId ?? planeId, span: 4 },
+    { key: 'userId', label: 'Pilot', type: 'select', options: optionsOf(activeUsers(), (u) => u.name), value: b?.userId ?? S.me.id, span: 2, hidden: !admin },
+    { key: 'kind', label: 'Type', type: 'select', options: [['booking', 'Booking'], ['maintenance', 'Maintenance']], value: b?.kind ?? 'booking', span: 2, hidden: !admin },
+    { key: 'start', label: 'From', type: 'datetime', minuteStep: 15, min: b ? undefined : todayISO() + 'T00:00', value: b?.start ?? `${date}T09:00`, span: 2 },
+    { key: 'end', label: 'To', type: 'datetime', minuteStep: 15, value: b?.end ?? `${date}T12:00`, span: 2 },
+    { key: 'instructorId', label: 'Instructor', type: 'select', options: [['', 'None'], ...optionsOf(instructors, (u) => u.name)], value: b?.instructorId ?? '', span: 4, hint: instructors.length ? '' : (admin ? 'No instructors yet. Mark people as instructors in Settings, Users.' : '') },
+    { key: 'notes', label: 'Notes (visible to everyone)', type: 'textarea', value: b?.notes ?? '' },
+  ]);
+  const syncKind = () => { f.inputs.instructorId.closest('.field').hidden = f.inputs.kind.value === 'maintenance'; };
+  f.inputs.kind.addEventListener('change', syncKind);
+  syncKind();
+  // The day on the right: what is already taken, and click-and-drag to choose the time.
+  const line = dayLine({
+    planeId: f.inputs.planeId.value, start: f.inputs.start.value, ignoreId: b?.id,
+    onPick: (s, z) => {
+      for (const [input, v] of [[f.inputs.start, s], [f.inputs.end, z]]) { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); }
+    },
+  });
+  line.setRange(f.inputs.start.value, f.inputs.end.value);
+  f.inputs.planeId.addEventListener('change', () => line.setPlane(f.inputs.planeId.value));
+  const syncLine = () => line.setRange(f.inputs.start.value, f.inputs.end.value);
+  f.inputs.start.addEventListener('input', syncLine);
+  f.inputs.end.addEventListener('input', syncLine);
+  const when = h('p', { class: 'hint', 'aria-live': 'polite', style: 'margin:8px 0 0;font-weight:600' });
+  const showWhen = () => { when.textContent = whenText(f.inputs.start.value, f.inputs.end.value); };
+  f.inputs.start.addEventListener('input', showWhen);
+  f.inputs.end.addEventListener('input', showWhen);
+  showWhen();
+  const save = async () => {
+    const v = f.values();
+    if (!v.start || !v.end) throw new Error('Enter a start and end time.');
+    if (v.end <= v.start) throw new Error('The booking must end after it starts.');
+    const body = { planeId: v.planeId, instructorId: v.kind === 'maintenance' ? '' : v.instructorId, kind: admin ? v.kind : undefined, userId: admin ? v.userId : undefined, start: v.start, end: v.end, notes: v.notes };
+    await (b ? api('/api/bookings/' + b.id, 'PUT', body) : api('/api/bookings', 'POST', body));
+    toast(b ? 'Booking updated.' : 'Booking made.');
+    await app.rerender();
+  };
+  modal({
+    title: b ? (b.kind === 'maintenance' ? 'Edit maintenance' : 'Edit booking') : 'Book the aircraft',
+    wide: true,
+    body: h('div', 'dlg-cols', h('div', 'dlg-left', h('div', 'sect', 'Booking'), f.el, when), h('div', 'dlg-right', h('div', 'sect', 'Day'), line.el)),
+    actions: [
+      b && {
+        label: 'Cancel booking', kind: 'danger', spacer: true, closes: false,
+        onClick: (m) => {
+          m.close();
+          confirmDialog('Cancel this booking?', `${userName(b.userId)}, ${fmtDateTime(b.start)} to ${fmtDateTime(b.end)}.`, 'Cancel booking', async () => {
+            await api('/api/bookings/' + b.id, 'DELETE');
+            toast('Booking cancelled.');
+            await app.rerender();
+          });
+          return false;
+        },
+      },
+      { ...cancelAction, label: 'Close' },
+      { label: 'Save', kind: 'primary', onClick: save },
+    ].filter(Boolean),
+  });
+}

@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G-ABCD Flight Costs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout: registration plate header, rates strip, summary tiles, horizontally scrolling ledger, editor dialog. */
+  --bg:#edf0f3;
+  --surface:#ffffff;
+  --ink:#13202b;
+  --muted:#566673;
+  --line:#d4dce2;
+  --accent:#0b6286;
+  --on-accent:#ffffff;
+  --tint:#e4edf2;
+  --owe:#a8480c;
+  --ok:#1d7447;
+  --bad:#b3261e;
+  --display:'IBM Plex Sans Condensed','IBM Plex Sans',system-ui,sans-serif;
+  --body:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e151b;
+    --surface:#17212a;
+    --ink:#e5ecf1;
+    --muted:#92a3b0;
+    --line:#293844;
+    --accent:#58b6dc;
+    --on-accent:#06222e;
+    --tint:#1d2b36;
+    --owe:#f0a56a;
+    --ok:#62c48f;
+    --bad:#f2877f;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e151b;
+  --surface:#17212a;
+  --ink:#e5ecf1;
+  --muted:#92a3b0;
+  --line:#293844;
+  --accent:#58b6dc;
+  --on-accent:#06222e;
+  --tint:#1d2b36;
+  --owe:#f0a56a;
+  --ok:#62c48f;
+  --bad:#f2877f;
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.45}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 16px 56px;display:flex;flex-direction:column;gap:20px}
+h1,h2{margin:0}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* header */
+.top{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
+.id{display:flex;align-items:center;gap:16px;min-width:0}
+.plate{font-family:var(--mono);font-weight:600;font-size:26px;letter-spacing:.08em;padding:6px 14px;border:2px solid var(--ink);border-radius:6px;background:var(--surface);white-space:nowrap}
+h1{font-family:var(--display);font-weight:600;font-size:24px;line-height:1.15;text-wrap:balance}
+.sub{margin:2px 0 0;color:var(--muted);max-width:60ch}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.status{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+.status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.status[data-s="saved"]::before{background:var(--ok)}
+.status[data-s="saving"]::before{background:var(--accent)}
+.status[data-s="error"]::before,.status[data-s="local"]::before{background:var(--bad)}
+
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:500}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.danger{color:var(--bad)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* rates */
+.rates{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.rates h2{font-family:var(--display);font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);flex-basis:100%}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field label{font-size:12px;color:var(--muted);font-weight:500}
+.field input{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;width:100%;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.field input:focus{border-color:var(--accent)}
+.rates .field{width:140px}
+.rates .hint{color:var(--muted);font-size:13px;max-width:44ch;padding-bottom:8px}
+
+/* tiles */
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.tile .k{font-size:12px;color:var(--muted);font-weight:500}
+.tile .v{font-family:var(--mono);font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tile .n{font-size:12px;color:var(--muted)}
+.tile.lead{grid-column:span 2;border-width:2px;border-color:var(--accent)}
+.tile.lead .v{font-size:32px}
+.tile.lead[data-state="owe"]{border-color:var(--owe)}
+.tile.lead[data-state="owe"] .v{color:var(--owe)}
+.tile.lead[data-state="ok"] .v{color:var(--ok)}
+
+/* ledger */
+.ledger{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:1000px}
+th{font-family:var(--display);font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:10px 12px;background:var(--tint);border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
+tbody tr:hover{background:var(--tint)}
+th.r,td.r{text-align:right}
+td .m{display:block;font-family:var(--mono);font-variant-numeric:tabular-nums}
+td .s{display:block;font-family:var(--mono);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+td.route .m{letter-spacing:.02em}
+td.dim .m{color:var(--muted)}
+tfoot td{font-weight:600;background:var(--tint);border-bottom:0}
+.pill{display:inline-block;margin-top:2px;font-family:var(--body);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:1px 7px;border-radius:999px;border:1px solid currentColor}
+.pill.ok{color:var(--ok)}
+.pill.owe{color:var(--owe)}
+.pill.credit{color:var(--accent)}
+td.bal .m{font-weight:600}
+td.bal.owe .m{color:var(--owe)}
+.rowbtn{border:1px solid var(--line);background:transparent;border-radius:6px;padding:3px 10px;cursor:pointer;font-size:13px}
+.rowbtn:hover{border-color:var(--accent);color:var(--accent)}
+.empty{padding:28px 16px;color:var(--muted);text-align:center}
+
+/* dialog */
+dialog{border:1px solid var(--line);border-radius:14px;padding:0;background:var(--surface);color:var(--ink);width:min(640px,calc(100% - 32px));max-height:calc(100% - 32px)}
+dialog::backdrop{background:rgba(8,14,19,.55)}
+.dlg-head{padding:16px 20px;border-bottom:1px solid var(--line)}
+.dlg-head h2{font-family:var(--display);font-size:20px;font-weight:600}
+.dlg-body{padding:16px 20px;display:flex;flex-direction:column;gap:16px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.grid .span2{grid-column:span 2}
+.grid .span4{grid-column:span 4}
+.check{display:flex;align-items:center;gap:8px;font-size:14px}
+.check input{width:18px;height:18px;accent-color:var(--accent)}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{font-family:var(--display);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:0;margin-bottom:8px}
+.preview{background:var(--tint);border-radius:10px;padding:10px 14px;font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums;display:flex;flex-wrap:wrap;gap:4px 18px}
+.preview b{font-weight:600}
+.err{color:var(--bad);font-size:13px;min-height:1.2em}
+.dlg-foot{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.dlg-foot .spacer{margin-right:auto}
+
+/* sync */
+.sync-sec{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.sync-sec h3{margin:0 0 6px;font-family:var(--display);font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.sync-list{margin:0;padding-left:18px;font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums}
+.conf{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.conf.first{border-top:0;padding-top:0}
+.choices{display:flex;flex-wrap:wrap;gap:6px 18px}
+.choices label{display:flex;align-items:center;gap:6px;font-size:14px}
+.choices input{accent-color:var(--accent)}
+.bulk{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.note{font-size:13px;color:var(--muted);margin:0}
+.note.bad{color:var(--bad)}
+a.btn{text-decoration:none;color:inherit;display:inline-block}
+
+@media (max-width:860px){
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tile.lead{grid-column:span 2}
+}
+@media (max-width:520px){
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid .span4{grid-column:span 2}
+  .plate{font-size:22px}
+  .rates .field{width:calc(50% - 12px)}
+}
+@media (prefers-reduced-motion:no-preference){
+  .btn,.rowbtn{transition:border-color .15s,filter .15s}
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <div class="id">
+      <div class="plate" aria-label="Aircraft registration G-ABCD">G-ABCD</div>
+      <div>
+        <h1>Flight cost log</h1>
+        <p class="sub">Tacho hours at the hourly rate, plus landing fees, set against what you have paid.</p>
+      </div>
+    </div>
+    <div class="actions">
+      <span id="status" class="status" role="status" data-s="loading">Loading</span>
+      <button id="syncBtn" class="btn" type="button" hidden>Sync with Google Sheet</button>
+      <button id="exportBtn" class="btn" type="button" hidden>Export CSV</button>
+      <button id="addBtn" class="btn primary" type="button">Add flight</button>
+    </div>
+  </header>
+
+  <section class="rates" aria-label="Rates">
+    <h2>Rates</h2>
+    <div class="field"><label for="rate">Hourly rate (£ per tacho hour)</label><input id="rate" type="number" min="0" step="0.01" inputmode="decimal"></div>
+    <div class="field"><label for="landingFee">Landing fee (£)</label><input id="landingFee" type="number" min="0" step="0.01" inputmode="decimal"></div>
+    <div class="field"><label for="home">Home airfield (ICAO)</label><input id="home" type="text" maxlength="4" autocapitalize="characters" spellcheck="false"></div>
+    <p class="hint">A landing fee is added to a flight that ends at the home airfield. You can override it on each flight.</p>
+  </section>
+
+  <section class="tiles" id="tiles" aria-label="Summary"></section>
+
+  <section class="ledger" aria-label="Flights">
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Route</th>
+            <th class="r">Block</th>
+            <th class="r">Airborne</th>
+            <th class="r">Tacho</th>
+            <th class="r">Flight cost</th>
+            <th class="r">Landing</th>
+            <th class="r">Brought fwd</th>
+            <th class="r">Paid</th>
+            <th class="r">Balance</th>
+            <th><span class="sr" style="position:absolute;left:-9999px">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+        <tfoot id="foot"></tfoot>
+      </table>
+    </div>
+    <div id="emptyMsg" class="empty" hidden></div>
+  </section>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <form id="form" method="dialog" novalidate>
+    <div class="dlg-head"><h2 id="dlgTitle">Add flight</h2></div>
+    <div class="dlg-body">
+      <fieldset>
+        <legend>Flight</legend>
+        <div class="grid">
+          <div class="field span2"><label for="f-date">Date</label><input id="f-date" type="date" required></div>
+          <div class="field"><label for="f-from">From</label><input id="f-from" type="text" maxlength="4" autocapitalize="characters" spellcheck="false" required></div>
+          <div class="field"><label for="f-to">To</label><input id="f-to" type="text" maxlength="4" autocapitalize="characters" spellcheck="false" required></div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Times</legend>
+        <div class="grid">
+          <div class="field"><label for="f-off">Off blocks</label><input id="f-off" type="time"></div>
+          <div class="field"><label for="f-on">On blocks</label><input id="f-on" type="time"></div>
+          <div class="field"><label for="f-takeoff">Take off</label><input id="f-takeoff" type="time"></div>
+          <div class="field"><label for="f-land">Landing</label><input id="f-land" type="time"></div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Tacho and fees</legend>
+        <div class="grid">
+          <div class="field"><label for="f-start">Tacho start</label><input id="f-start" type="number" step="0.1" inputmode="decimal"></div>
+          <div class="field"><label for="f-end">Tacho end</label><input id="f-end" type="number" step="0.1" inputmode="decimal"></div>
+          <div class="field span2" style="justify-content:flex-end"><label class="check" for="f-fee"><input id="f-fee" type="checkbox"><span id="feeLabel">Landing fee applies</span></label></div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Payment</legend>
+        <div class="grid">
+          <div class="field span2"><label for="f-paidOn">Paid on</label><input id="f-paidOn" type="date"></div>
+          <div class="field span2"><label for="f-paid">Amount transferred (£)</label><input id="f-paid" type="number" min="0" step="0.01" inputmode="decimal"></div>
+        </div>
+      </fieldset>
+      <div class="preview" id="preview" aria-live="polite"></div>
+      <div class="err" id="err" role="alert"></div>
+    </div>
+    <div class="dlg-foot">
+      <button id="delBtn" class="btn danger spacer" type="button" hidden>Delete flight</button>
+      <button id="cancelBtn" class="btn" type="button">Cancel</button>
+      <button id="saveBtn" class="btn primary" type="submit">Save flight</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="syncDlg" aria-labelledby="syncTitle">
+  <div class="dlg-head"><h2 id="syncTitle">Sync with Google Sheet</h2></div>
+  <div class="dlg-body">
+    <p class="note">Flights are matched by date, route and off-blocks time. Flights missing on one side are added to it. Deleted flights are not synced, so delete them in both places.</p>
+    <div id="syncBody" style="display:flex;flex-direction:column;gap:12px"></div>
+    <p id="syncMsg" class="note" role="status" aria-live="polite"></p>
+  </div>
+  <div class="dlg-foot">
+    <a class="btn spacer" href="https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit" target="_blank" rel="noopener">Open sheet</a>
+    <button id="syncClose" class="btn" type="button">Close</button>
+    <button id="syncCompare" class="btn" type="button">Compare again</button>
+    <button id="syncApply" class="btn primary" type="button" disabled>Apply sync</button>
+  </div>
+</dialog>
+
+<script>
+(function(){
+  'use strict';
+
+  var DEFAULTS = { rate:180, landing:24, home:'EGLK' };
+  var S = { rate:DEFAULTS.rate, landing:DEFAULTS.landing, home:DEFAULTS.home, flights:[] };
+  var loaded = false, readOnly = false, ref = null, dirty = false, writing = false, hasDb = false;
+  var editingId = null, confirmDelete = false;
+
+  function $(s){ return document.querySelector(s); }
+  function h(tag, cls, text){ var e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; }
+  function num(v, d){ var n = Number(v); return (v === '' || v == null || !isFinite(n)) ? d : n; }
+  function str(v){ return v == null ? '' : String(v); }
+  function uid(){ return 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function round2(n){ return Math.round(n * 100) / 100; }
+  function tenths(v){ return (v === '' || v == null || !isFinite(Number(v))) ? 0 : Math.round(Number(v) * 10); }
+  function mins(t){ if(!t) return null; var p = t.split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+  function span(a, b){ var x = mins(a), y = mins(b); if(x == null || y == null) return null; var d = y - x; if(d < 0) d += 1440; return d; }
+  function hhmm(m){ if(m == null) return '–'; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+  function fmtDate(iso){ if(!iso) return '–'; var p = iso.split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso; }
+  var gbp = new Intl.NumberFormat('en-GB', { style:'currency', currency:'GBP' });
+  function money(n){ return gbp.format(n); }
+  function tacho(t10){ return (t10 / 10).toFixed(1); }
+
+  function normalize(d){
+    var n = { rate:num(d.rate, DEFAULTS.rate), landing:num(d.landing, DEFAULTS.landing), home:(str(d.home) || DEFAULTS.home).toUpperCase(), flights:[] };
+    if(Array.isArray(d.flights)){
+      d.flights.forEach(function(f){
+        n.flights.push({
+          id:str(f.id) || uid(), date:str(f.date), from:str(f.from).toUpperCase(), to:str(f.to).toUpperCase(),
+          off:str(f.off), on:str(f.on), takeoff:str(f.takeoff), land:str(f.land),
+          start:f.start == null ? '' : f.start, end:f.end == null ? '' : f.end,
+          fee:!!f.fee, paidOn:str(f.paidOn), paid:(f.paid == null || f.paid === '') ? null : Number(f.paid)
+        });
+      });
+    }
+    return n;
+  }
+
+  function sorted(list){
+    return list.slice().sort(function(a, b){
+      return str(a.date).localeCompare(str(b.date)) || str(a.off).localeCompare(str(b.off));
+    });
+  }
+
+  /* One flight's derived figures, shared by the table and the editor preview. */
+  function derive(f, rate, landingFee){
+    var t10 = Math.max(0, tenths(f.end) - tenths(f.start));
+    var cost = round2(rate * t10 / 10);
+    var landing = f.fee ? landingFee : 0;
+    return { block:span(f.off, f.on), air:span(f.takeoff, f.land), t10:t10, cost:cost, landing:landing, charge:round2(cost + landing) };
+  }
+
+  function compute(){
+    var rows = [], bf = 0;
+    var T = { n:0, block:0, air:0, t10:0, cost:0, landing:0, charge:0, paid:0 };
+    sorted(S.flights).forEach(function(f){
+      var d = derive(f, S.rate, S.landing);
+      var paid = f.paid || 0;
+      var total = round2(bf + d.charge);
+      var bal = round2(total - paid);
+      rows.push({ f:f, d:d, bf:bf, paid:paid, bal:bal });
+      T.n++; T.block += d.block || 0; T.air += d.air || 0; T.t10 += d.t10; T.cost = round2(T.cost + d.cost);
+      T.landing = round2(T.landing + d.landing); T.charge = round2(T.charge + d.charge); T.paid = round2(T.paid + paid);
+      bf = bal;
+    });
+    T.out = round2(T.charge - T.paid);
+    return { rows:rows, T:T };
+  }
+
+  /* ---------- status and saving ---------- */
+  var statusText = { loading:'Loading', saved:'Saved', saving:'Saving…', local:'Changes are not saved in this view', error:'Could not save. Try again.', readonly:'View only', slow:'Saved data can’t be reached yet' };
+  function setStatus(s){ var e = $('#status'); e.dataset.s = s; e.textContent = statusText[s] || s; }
+
+  function persist(){
+    if(!ref){ setStatus('local'); return; }
+    dirty = true;
+    if(!writing) flush();
+  }
+  async function flush(){
+    writing = true; setStatus('saving');
+    try{
+      while(dirty){
+        dirty = false;
+        await ref.set({ rate:S.rate, landing:S.landing, home:S.home, flights:JSON.parse(JSON.stringify(S.flights)) });
+      }
+      setStatus('saved');
+    }catch(e){
+      dirty = false;
+      if(e && e.code === 'invalid_argument'){ readOnly = true; setStatus('readonly'); applyReadOnly(); }
+      else setStatus('error');
+    }finally{
+      writing = false;
+    }
+  }
+  function applyReadOnly(){
+    $('#addBtn').disabled = readOnly;
+    ['rate', 'landingFee', 'home'].forEach(function(id){ $('#' + id).disabled = readOnly; });
+    render();
+  }
+
+  async function connect(){
+    var db = null;
+    try{ db = (typeof claude !== 'undefined') ? await claude.use('db') : null; }catch(e){ db = null; }
+    if(!db){ hasDb = false; loaded = true; setStatus('local'); render(); return; }
+    hasDb = true;
+    ref = db.doc('abcd/log');
+    var slow = setTimeout(function(){ if(!loaded) setStatus('slow'); }, 10000);
+    ref.onSnapshot(function(snap){
+      clearTimeout(slow);
+      if(!snap.metadata.fromCache || snap.exists) loaded = true;
+      if(snap.exists && !dirty && !writing){ S = normalize(snap.data()); }
+      if(loaded){ if(!readOnly && !writing) setStatus('saved'); }
+      render();
+    }, function(){
+      clearTimeout(slow); loaded = true; setStatus('error'); render();
+    });
+    try{
+      var dl = await claude.use('downloads');
+      if(dl){ dlApi = dl; $('#exportBtn').hidden = false; }
+    }catch(e){}
+  }
+  var dlApi = null;
+
+  /* ---------- rendering ---------- */
+  function tile(k, v, n, extra){
+    var t = h('div', 'tile' + (extra && extra.cls ? ' ' + extra.cls : ''));
+    if(extra && extra.state) t.dataset.state = extra.state;
+    t.append(h('span', 'k', k), h('span', 'v', v));
+    if(n) t.append(h('span', 'n', n));
+    return t;
+  }
+
+  function td(cls, main, sub){
+    var c = h('td', cls);
+    c.append(h('span', 'm', main));
+    if(sub != null) c.append(h('span', 's', sub));
+    return c;
+  }
+
+  function render(){
+    var rateEl = $('#rate'), lfEl = $('#landingFee'), homeEl = $('#home');
+    if(document.activeElement !== rateEl) rateEl.value = S.rate;
+    if(document.activeElement !== lfEl) lfEl.value = S.landing;
+    if(document.activeElement !== homeEl) homeEl.value = S.home;
+
+    var C = compute(), T = C.T;
+    var tiles = $('#tiles'); tiles.replaceChildren();
+    if(!loaded){
+      tiles.append(tile('Outstanding balance', '–', 'Loading your log', { cls:'lead' }));
+    }else{
+      var state = T.out > 0 ? 'owe' : 'ok';
+      tiles.append(
+        tile('Outstanding balance', money(T.out), T.out > 0 ? 'Still to transfer' : (T.out < 0 ? 'Overpaid' : 'Fully paid up'), { cls:'lead', state:state }),
+        tile('Total charges', money(T.charge), money(T.cost) + ' flying + ' + money(T.landing) + ' landing'),
+        tile('Paid', money(T.paid), T.n + (T.n === 1 ? ' flight' : ' flights') + ' logged'),
+        tile('Tacho time', tacho(T.t10) + ' h', 'Billed at ' + money(S.rate) + ' per hour'),
+        tile('Block / airborne', hhmm(T.block), hhmm(T.air) + ' airborne')
+      );
+    }
+
+    var body = $('#rows'), foot = $('#foot'), empty = $('#emptyMsg');
+    body.replaceChildren(); foot.replaceChildren();
+    if(!loaded){ empty.hidden = false; empty.textContent = 'Loading flights…'; return; }
+    if(!C.rows.length){ empty.hidden = false; empty.textContent = 'No flights yet. Use Add flight to log the first one.'; return; }
+    empty.hidden = true;
+
+    C.rows.forEach(function(r, i){
+      var f = r.f, d = r.d, tr = h('tr');
+      /* A balance that rolls into the next row's brought forward is settled there. */
+      var carried = r.bal > 0 && i < C.rows.length - 1;
+      tr.append(
+        td('', fmtDate(f.date)),
+        td('route', (f.from || '–') + ' → ' + (f.to || '–')),
+        td('r', hhmm(d.block), (f.off || '–') + '–' + (f.on || '–')),
+        td('r', hhmm(d.air), (f.takeoff || '–') + '–' + (f.land || '–')),
+        td('r', tacho(d.t10), tacho(tenths(f.start)) + ' → ' + tacho(tenths(f.end))),
+        td('r', money(d.cost)),
+        td('r' + (d.landing ? '' : ' dim'), d.landing ? money(d.landing) : '–'),
+        td('r' + (r.bf ? '' : ' dim'), r.bf ? money(r.bf) : '–'),
+        td('r', r.paid ? money(r.paid) : '–', r.paid && f.paidOn ? fmtDate(f.paidOn) : null)
+      );
+      var b = h('td', 'r bal' + (r.bal > 0 && !carried ? ' owe' : ''));
+      b.append(h('span', 'm', money(r.bal)));
+      if(carried) b.append(h('span', 's', 'carried fwd'));
+      var pill = h('span', 'pill ' + (carried ? 'ok' : (r.bal > 0 ? 'owe' : (r.bal < 0 ? 'credit' : 'ok'))), carried ? 'Settled' : (r.bal > 0 ? 'Owing' : (r.bal < 0 ? 'Credit' : 'Settled')));
+      b.append(pill);
+      tr.append(b);
+      var act = h('td', 'r');
+      var btn = h('button', 'rowbtn', 'Edit'); btn.type = 'button'; btn.dataset.id = f.id; btn.disabled = readOnly;
+      btn.setAttribute('aria-label', 'Edit flight on ' + fmtDate(f.date) + ' from ' + f.from + ' to ' + f.to);
+      act.append(btn); tr.append(act);
+      body.append(tr);
+    });
+
+    var ft = h('tr');
+    ft.append(
+      td('', T.n + (T.n === 1 ? ' flight' : ' flights')),
+      h('td'),
+      td('r', hhmm(T.block)),
+      td('r', hhmm(T.air)),
+      td('r', tacho(T.t10)),
+      td('r', money(T.cost)),
+      td('r', money(T.landing)),
+      h('td'),
+      td('r', money(T.paid)),
+      td('r', money(T.out)),
+      h('td')
+    );
+    foot.append(ft);
+  }
+
+  /* ---------- editor ---------- */
+  var F = {};
+  ['date','from','to','off','on','takeoff','land','start','end','fee','paidOn','paid'].forEach(function(k){ F[k] = $('#f-' + k); });
+
+  function todayISO(){
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function blank(){
+    var list = sorted(S.flights), last = list.length ? list[list.length - 1] : null;
+    return { id:null, date:todayISO(), from:S.home, to:S.home, off:'', on:'', takeoff:'', land:'', start:last ? last.end : '', end:'', fee:true, paidOn:'', paid:null };
+  }
+
+  function fillForm(f){
+    F.date.value = f.date; F.from.value = f.from; F.to.value = f.to;
+    F.off.value = f.off; F.on.value = f.on; F.takeoff.value = f.takeoff; F.land.value = f.land;
+    F.start.value = f.start; F.end.value = f.end; F.fee.checked = !!f.fee;
+    F.paidOn.value = f.paidOn; F.paid.value = f.paid == null ? '' : f.paid;
+  }
+
+  function readForm(){
+    return {
+      id:editingId, date:F.date.value, from:F.from.value.trim().toUpperCase(), to:F.to.value.trim().toUpperCase(),
+      off:F.off.value, on:F.on.value, takeoff:F.takeoff.value, land:F.land.value,
+      start:F.start.value, end:F.end.value, fee:F.fee.checked, paidOn:F.paidOn.value,
+      paid:F.paid.value === '' ? null : Number(F.paid.value)
+    };
+  }
+
+  function validate(f){
+    if(!f.date) return 'Enter the flight date.';
+    if(!f.from || !f.to) return 'Enter both airfields.';
+    if(f.start === '' || f.end === '') return 'Enter the tacho start and end readings.';
+    if(Number(f.end) < Number(f.start)) return 'Tacho end is lower than tacho start.';
+    if(f.paid != null && (!isFinite(f.paid) || f.paid < 0)) return 'Amount transferred must be zero or more.';
+    return '';
+  }
+
+  function updatePreview(){
+    var f = readForm(), d = derive(f, S.rate, S.landing), p = $('#preview');
+    p.replaceChildren();
+    function item(label, val){ var s = h('span'); s.append(document.createTextNode(label + ' '), h('b', null, val)); p.append(s); }
+    item('Block', hhmm(d.block));
+    item('Airborne', hhmm(d.air));
+    item('Tacho', tacho(d.t10) + ' h');
+    item('Flight cost', money(d.cost));
+    item('Landing', money(d.landing));
+    item('Charge', money(d.charge));
+    $('#feeLabel').textContent = 'Landing fee applies (' + money(S.landing) + ')';
+    var msg = validate(f);
+    $('#err').textContent = (f.start !== '' && f.end !== '' && Number(f.end) < Number(f.start)) ? msg : '';
+  }
+
+  var dlg = $('#dlg');
+  function openEditor(id){
+    editingId = id; confirmDelete = false;
+    var f = id ? S.flights.filter(function(x){ return x.id === id; })[0] : blank();
+    if(!f) return;
+    $('#dlgTitle').textContent = id ? 'Edit flight' : 'Add flight';
+    $('#delBtn').hidden = !id; $('#delBtn').textContent = 'Delete flight';
+    $('#err').textContent = '';
+    fillForm(f); updatePreview();
+    dlg.showModal();
+  }
+
+  $('#addBtn').addEventListener('click', function(){ openEditor(null); });
+  $('#rows').addEventListener('click', function(e){
+    var b = e.target.closest('button[data-id]');
+    if(b) openEditor(b.dataset.id);
+  });
+  $('#cancelBtn').addEventListener('click', function(){ dlg.close(); });
+  $('#form').addEventListener('input', function(e){
+    if(e.target === F.to){ F.fee.checked = F.to.value.trim().toUpperCase() === S.home; }
+    updatePreview();
+  });
+  $('#form').addEventListener('submit', function(e){
+    e.preventDefault();
+    var f = readForm(), msg = validate(f);
+    if(msg){ $('#err').textContent = msg; return; }
+    if(!f.id){
+      f.id = uid(); S.flights.push(f);
+    }else{
+      S.flights = S.flights.map(function(x){ return x.id === f.id ? f : x; });
+    }
+    dlg.close(); persist(); render();
+  });
+  $('#delBtn').addEventListener('click', function(){
+    if(!confirmDelete){ confirmDelete = true; this.textContent = 'Confirm delete'; return; }
+    S.flights = S.flights.filter(function(x){ return x.id !== editingId; });
+    dlg.close(); persist(); render();
+  });
+
+  /* ---------- rates ---------- */
+  function onRate(id, key, fallback){
+    $('#' + id).addEventListener('change', function(){
+      var v = this.value;
+      if(key === 'home'){ v = v.trim().toUpperCase() || fallback; }
+      else{ v = num(v, fallback); if(v < 0) v = fallback; }
+      S[key] = v; this.value = v; persist(); render();
+    });
+  }
+  onRate('rate', 'rate', DEFAULTS.rate);
+  onRate('landingFee', 'landing', DEFAULTS.landing);
+  onRate('home', 'home', DEFAULTS.home);
+
+  /* ---------- export ---------- */
+  function csvCell(v){ v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+  $('#exportBtn').addEventListener('click', async function(){
+    if(!dlApi) return;
+    var C = compute();
+    var head = ['Date','From','To','Off Blocks','On Blocks','LogBook','Take Off','Landing','Airborne','Start','End','Tacho','Cost','Landing fee applies','Total','Paid','Transferred','Difference'];
+    var lines = [head.join(',')];
+    C.rows.forEach(function(r){
+      var f = r.f, d = r.d;
+      lines.push([
+        fmtDate(f.date), f.from, f.to, f.off, f.on, d.block == null ? '' : hhmm(d.block), f.takeoff, f.land, d.air == null ? '' : hhmm(d.air),
+        tacho(tenths(f.start)), tacho(tenths(f.end)), tacho(d.t10), d.cost.toFixed(2), f.fee ? 1 : 0,
+        round2(r.bf + d.charge).toFixed(2), fmtDate(f.paidOn) === '–' ? '' : fmtDate(f.paidOn), f.paid == null ? '' : f.paid.toFixed(2), r.bal.toFixed(2)
+      ].map(csvCell).join(','));
+    });
+    try{ await dlApi.save({ filename:'G-ABCD-flights.csv', data:lines.join('\n') + '\n' }); }catch(e){}
+  });
+
+  /* ---------- Google Sheet sync ---------- */
+  var SHEET_ID = 'YOUR_SHEET_ID', SERVER = 'Google Sheets';
+  var mcpApi = null, syncPlan = null, syncBusy = false;
+  var FIELD_LABELS = { on:'On blocks', takeoff:'Take off', land:'Landing', start:'Tacho start', end:'Tacho end', fee:'Landing fee', paidOn:'Paid on', paid:'Transferred' };
+  var syncDlg = $('#syncDlg');
+
+  function pad2(v){ return String(v).padStart(2, '0'); }
+  function unwrap(p){
+    if(typeof p === 'string'){ try{ p = JSON.parse(p); }catch(e){ return p; } }
+    if(p && typeof p === 'object' && !Array.isArray(p) && p.content && typeof p.content === 'object' && !Array.isArray(p.content)) p = p.content;
+    return p;
+  }
+  async function call(tool, input){
+    var r = await mcpApi.callTool(SERVER, tool, input);
+    var p = r.payload;
+    if(p === undefined && r.content && r.content[0]) p = r.content[0].text;
+    return unwrap(p);
+  }
+
+  /* Parse the sheet's formatted cell text into the app's flight shape. */
+  function cellText(a, i){ return a && a[i] != null ? String(a[i]).trim() : ''; }
+  function parseDate(x){ var m = x.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? m[3] + '-' + pad2(m[2]) + '-' + pad2(m[1]) : null; }
+  function parseTime(x){ var m = x.match(/^(\d{1,2}):(\d{2})/); return m ? pad2(m[1]) + ':' + m[2] : ''; }
+  function parseNum(x){ x = x.replace(/[£,\s]/g, ''); return (x === '' || isNaN(Number(x))) ? null : Number(x); }
+  function parseRow(a){
+    var date = parseDate(cellText(a, 0));
+    if(!date) return null;
+    var start = parseNum(cellText(a, 9)), end = parseNum(cellText(a, 10)), fee = parseNum(cellText(a, 13)), paid = parseNum(cellText(a, 16));
+    return {
+      id:null, date:date, from:cellText(a, 1).toUpperCase(), to:cellText(a, 2).toUpperCase(),
+      off:parseTime(cellText(a, 3)), on:parseTime(cellText(a, 4)), takeoff:parseTime(cellText(a, 6)), land:parseTime(cellText(a, 7)),
+      start:start == null ? '' : start, end:end == null ? '' : end, fee:!!fee,
+      paidOn:parseDate(cellText(a, 15)) || '', paid:paid
+    };
+  }
+
+  async function readSheet(){
+    var m = await call('get_spreadsheet', { spreadsheetId:SHEET_ID, fields:['sheets.properties.sheetId', 'sheets.properties.title', 'sheets.tables.name', 'sheets.tables.range'] });
+    var sh = null, tb = null;
+    ((m && m.sheets) || []).forEach(function(s){ if(!tb && s.tables && s.tables.length){ sh = s; tb = s.tables[0]; } });
+    if(!tb) throw { code:'no_table', message:'The sheet has no table to read flights from.' };
+    var props = sh.properties || {};
+    var meta = { sheetId:props.sheetId || 0, title:props.title || 'Sheet1', first:tb.range.startRowIndex + 2, last:tb.range.endRowIndex };
+    var q = "'" + meta.title.replace(/'/g, "''") + "'!";
+    var got = await Promise.all([
+      call('get_values', { spreadsheetId:SHEET_ID, range:q + 'A' + meta.first + ':R' + (meta.last + 1) }),
+      call('get_values', { spreadsheetId:SHEET_ID, range:q + 'S1:S2' })
+    ]);
+    function vals(g){ return Array.isArray(g) ? g : ((g && g.values) || []); }
+    var rows = [];
+    vals(got[0]).forEach(function(a, i){ var f = parseRow(a); if(f) rows.push({ row:meta.first + i, f:f }); });
+    /* The table may end in a totals footer, so the last flight is the last row that holds a date. */
+    meta.lastData = rows.length ? rows[rows.length - 1].row : null;
+    var rv = vals(got[1]);
+    var rates = { rate:parseNum(cellText(rv[0], 0)), landing:parseNum(cellText(rv[1], 0)) };
+    return { meta:meta, rows:rows, rates:rates };
+  }
+
+  function keyBase(f){ return f.date + '|' + f.from + '|' + f.to + '|' + f.off; }
+  function keyed(items){
+    var seen = {};
+    return items.map(function(it){ var b = keyBase(it.f); seen[b] = (seen[b] || 0) + 1; return { key:b + '#' + seen[b], item:it }; });
+  }
+  function diffFlights(a, b){
+    var out = [];
+    ['on', 'takeoff', 'land'].forEach(function(k){ if(str(a[k]) !== str(b[k])) out.push(k); });
+    ['start', 'end'].forEach(function(k){ if(tenths(a[k]) !== tenths(b[k])) out.push(k); });
+    if(!!a.fee !== !!b.fee) out.push('fee');
+    if(str(a.paidOn) !== str(b.paidOn)) out.push('paidOn');
+    if(round2(a.paid || 0) !== round2(b.paid || 0)) out.push('paid');
+    return out;
+  }
+
+  function makePlan(sheet){
+    var app = keyed(sorted(S.flights).map(function(f){ return { f:f }; }));
+    var sh = keyed(sheet.rows);
+    var shMap = {}; sh.forEach(function(x){ shMap[x.key] = x.item; });
+    var used = {}, plan = { same:0, toSheet:[], toApp:[], diffs:[], rates:null, sheet:sheet };
+    app.forEach(function(x){
+      var s = shMap[x.key];
+      if(!s){ plan.toSheet.push(x.item.f); return; }
+      used[x.key] = true;
+      var fields = diffFlights(x.item.f, s.f);
+      if(fields.length) plan.diffs.push({ key:x.key, app:x.item.f, sheet:s, fields:fields, choice:'app' });
+      else plan.same++;
+    });
+    sh.forEach(function(x){ if(!used[x.key]) plan.toApp.push(x.item); });
+    var r = sheet.rates;
+    if(r.rate != null && r.landing != null && (Math.abs(r.rate - S.rate) > 0.001 || Math.abs(r.landing - S.landing) > 0.001)){
+      plan.rates = { sheet:r, choice:'app' };
+    }
+    return plan;
+  }
+  function signature(p){
+    return JSON.stringify([p.toSheet.map(keyBase), p.toApp.map(function(x){ return keyBase(x.f); }), p.diffs.map(function(d){ return [d.key, d.fields]; }), p.rates ? [p.rates.sheet.rate, p.rates.sheet.landing] : null]);
+  }
+
+  /* ---------- sync dialog ---------- */
+  function setSyncMsg(text, bad){ var m = $('#syncMsg'); m.textContent = text || ''; m.className = 'note' + (bad ? ' bad' : ''); }
+  function syncError(e){
+    var c = e && e.code;
+    if(c === 'server_not_connected' || c === 'selection_required') return 'Google Sheets is not connected. Add it in claude.ai under Settings, Connectors, then try again.';
+    if(c === 'needs_reauth') return 'Google Sheets needs reconnecting. Reconnect it in claude.ai under Settings, Connectors.';
+    if(c === 'not_in_manifest' || c === 'approval_required' || c === 'consent_required') return 'This page has not been allowed to use Google Sheets. Allow it when asked, then try again.';
+    if(c === 'blocked_by_policy') return 'Your organisation blocks this Google Sheets action.';
+    if(c === 'no_table') return e.message;
+    if(c === 'tool_error') return 'Google Sheets reported a problem: ' + String(e.message || '').slice(0, 200);
+    if(c === 'server_unavailable' || c === 'upstream_error') return 'Google Sheets did not answer. If you were applying changes, choose Compare again to see what was written before trying again.';
+    return 'Sync failed' + (c ? ' (' + c + ')' : '') + '.';
+  }
+  function flightLabel(f){ return fmtDate(f.date) + '  ' + f.from + ' → ' + f.to + (f.off ? '  ' + f.off : ''); }
+  function fmtField(k, f){
+    if(k === 'fee') return f.fee ? 'yes' : 'no';
+    if(k === 'start' || k === 'end') return f[k] === '' ? '–' : tacho(tenths(f[k]));
+    if(k === 'paidOn') return fmtDate(f.paidOn);
+    if(k === 'paid') return money(f.paid || 0);
+    return f[k] || '–';
+  }
+  function section(title){ var s = h('div', 'sync-sec'); s.append(h('h3', null, title)); return s; }
+  function listOf(items){ var ul = h('ul', 'sync-list'); items.forEach(function(t){ ul.append(h('li', null, t)); }); return ul; }
+  function choiceRow(name, getChoice, setChoice, labelApp, labelSheet){
+    var ch = h('div', 'choices');
+    [['app', labelApp], ['sheet', labelSheet]].forEach(function(o){
+      var lab = h('label'), inp = document.createElement('input');
+      inp.type = 'radio'; inp.name = name; inp.id = name + '-' + o[0]; inp.value = o[0]; inp.checked = getChoice() === o[0];
+      lab.htmlFor = inp.id;
+      inp.addEventListener('change', function(){ setChoice(o[0]); });
+      lab.append(inp, document.createTextNode(o[1]));
+      ch.append(lab);
+    });
+    return ch;
+  }
+  function planChanges(p){ return p.toSheet.length + p.toApp.length + p.diffs.length + (p.rates ? 1 : 0); }
+
+  function renderPlan(){
+    var box = $('#syncBody'); box.replaceChildren();
+    var p = syncPlan;
+    if(!p){ $('#syncApply').disabled = true; return; }
+    var n = planChanges(p);
+    box.append(h('p', null, p.same + (p.same === 1 ? ' flight matches' : ' flights match') + ' on both sides.' + (n ? '' : ' Everything is in sync.')));
+    if(p.toSheet.length){
+      var a = section('Will be added to the sheet (' + p.toSheet.length + ')');
+      a.append(listOf(p.toSheet.map(flightLabel))); box.append(a);
+    }
+    if(p.toApp.length){
+      var b = section('Will be added here (' + p.toApp.length + ')');
+      b.append(listOf(p.toApp.map(function(x){ return flightLabel(x.f); }))); box.append(b);
+    }
+    if(p.diffs.length){
+      var c = section('Different on each side (' + p.diffs.length + ')');
+      var bulk = h('div', 'bulk');
+      [['app', 'Keep the version here for all'], ['sheet', 'Keep the sheet version for all']].forEach(function(o){
+        var bt = h('button', 'btn', o[1]); bt.type = 'button';
+        bt.addEventListener('click', function(){ p.diffs.forEach(function(d){ d.choice = o[0]; }); renderPlan(); });
+        bulk.append(bt);
+      });
+      c.append(bulk);
+      p.diffs.forEach(function(d, i){
+        var row = h('div', 'conf' + (i === 0 ? ' first' : ''));
+        row.append(h('strong', null, flightLabel(d.app)));
+        row.append(listOf(d.fields.map(function(k){ return FIELD_LABELS[k] + ': ' + fmtField(k, d.app) + ' here, ' + fmtField(k, d.sheet.f) + ' in the sheet'; })));
+        row.append(choiceRow('diff' + i, function(){ return d.choice; }, function(v){ d.choice = v; }, 'Keep the version here', 'Keep the sheet version'));
+        c.append(row);
+      });
+      box.append(c);
+    }
+    if(p.rates){
+      var r = section('Rates differ');
+      r.append(listOf([
+        'Hourly rate: ' + money(S.rate) + ' here, ' + money(p.rates.sheet.rate) + ' in the sheet',
+        'Landing fee: ' + money(S.landing) + ' here, ' + money(p.rates.sheet.landing) + ' in the sheet'
+      ]));
+      r.append(choiceRow('rates', function(){ return p.rates.choice; }, function(v){ p.rates.choice = v; }, 'Keep the rates here', 'Keep the sheet rates'));
+      box.append(r);
+    }
+    $('#syncApply').disabled = syncBusy || !n;
+  }
+
+  async function runCompare(){
+    if(syncBusy) return;
+    syncBusy = true; syncPlan = null; renderPlan(); setSyncMsg('Reading the sheet…');
+    $('#syncCompare').disabled = true;
+    try{
+      var sheet = await readSheet();
+      syncPlan = makePlan(sheet);
+      setSyncMsg('');
+    }catch(e){
+      setSyncMsg(syncError(e), true);
+    }finally{
+      syncBusy = false; $('#syncCompare').disabled = false; renderPlan();
+    }
+  }
+
+  /* Sheet cell builders. Dates and times go in as serial numbers, so the cells keep their own formats. */
+  function numV(v){ return { userEnteredValue:{ numberValue:v } }; }
+  function strV(v){ return { userEnteredValue:{ stringValue:v } }; }
+  function fV(v){ return { userEnteredValue:{ formulaValue:v } }; }
+  function numB(v){ return (v === '' || v == null || !isFinite(Number(v))) ? {} : numV(Number(v)); }
+  function serialDate(iso){ var p = iso.split('-'); return Math.round((Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC(1899, 11, 30)) / 86400000); }
+  function dateV(iso){ return iso ? numV(serialDate(iso)) : {}; }
+  function timeV(t){ return t ? numV(mins(t) / 1440) : {}; }
+  function upd(sheetId, row1, col0, cells){
+    return { updateCells:{ start:{ sheetId:sheetId, rowIndex:row1 - 1, columnIndex:col0 }, rows:[{ values:cells }], fields:'userEnteredValue' } };
+  }
+  /* A whole table row: inputs as values, computed columns as the sheet's own formulas. */
+  function fullRowCells(f, r, isFirst, prevEnd){
+    var chain = isFirst ? '' : '+R' + (r - 1);
+    var contiguous = !isFirst && prevEnd !== '' && prevEnd != null && tenths(prevEnd) === tenths(f.start);
+    return [
+      dateV(f.date), strV(f.from), strV(f.to), timeV(f.off), timeV(f.on), fV('=E' + r + '-D' + r),
+      timeV(f.takeoff), timeV(f.land), fV('=sum(H' + r + '-G' + r + ')'),
+      contiguous ? fV('=K' + (r - 1)) : numB(f.start), numB(f.end), fV('=sum(K' + r + '-J' + r + ')'),
+      fV('=sum(HrRate*L' + r + ')'), numV(f.fee ? 1 : 0), fV('=sum(N' + r + '*Landing)+M' + r + chain),
+      dateV(f.paidOn), numB(f.paid), fV('=sum(O' + r + '-Q' + r + ')')
+    ];
+  }
+  /* Only the input cells that differ, so the row's formulas stay as they are. */
+  function inputUpdates(sid, row, f, fields){
+    var out = [], has = function(k){ return fields.indexOf(k) >= 0; };
+    if(has('on')) out.push(upd(sid, row, 4, [timeV(f.on)]));
+    if(has('takeoff') || has('land')) out.push(upd(sid, row, 6, [timeV(f.takeoff), timeV(f.land)]));
+    if(has('start') || has('end')) out.push(upd(sid, row, 9, [numB(f.start), numB(f.end)]));
+    if(has('fee')) out.push(upd(sid, row, 13, [numV(f.fee ? 1 : 0)]));
+    if(has('paidOn') || has('paid')) out.push(upd(sid, row, 15, [dateV(f.paidOn), numB(f.paid)]));
+    return out;
+  }
+
+  async function applySync(){
+    if(syncBusy || !syncPlan) return;
+    syncBusy = true; $('#syncApply').disabled = true; $('#syncCompare').disabled = true;
+    try{
+      setSyncMsg('Checking the sheet again…');
+      var sheet = await readSheet(), plan = makePlan(sheet);
+      if(signature(plan) !== signature(syncPlan)){
+        syncPlan = plan; renderPlan();
+        setSyncMsg('The sheet changed since you compared. Review the changes and apply again.', true);
+        return;
+      }
+      plan.diffs.forEach(function(d, i){ d.choice = syncPlan.diffs[i].choice; });
+      if(plan.rates) plan.rates.choice = syncPlan.rates.choice;
+
+      var sid = sheet.meta.sheetId, lastRow = sheet.meta.lastData, reqs = [];
+      var newFlights = sorted(plan.toSheet), k = newFlights.length, rewritten = {};
+      var diffByRow = {}; plan.diffs.forEach(function(d){ diffByRow[d.sheet.row] = d; });
+
+      if(k){
+        var lastEntry = sheet.rows.filter(function(r){ return r.row === lastRow; })[0];
+        if(!lastEntry) throw { code:'no_table', message:'The sheet has no flight rows to add new ones after, so nothing was written.' };
+        var prevEntry = sheet.rows.filter(function(r){ return r.row === lastRow - 1; })[0];
+        var ld = diffByRow[lastRow];
+        var block = [ld && ld.choice === 'app' ? ld.app : lastEntry.f].concat(newFlights);
+        reqs.push({ insertDimension:{ range:{ sheetId:sid, dimension:'ROWS', startIndex:lastRow - 1, endIndex:lastRow - 1 + k }, inheritFromBefore:true } });
+        block.forEach(function(f, i){
+          var r = lastRow + i;
+          var prevEnd = i === 0 ? (prevEntry ? prevEntry.f.end : '') : block[i - 1].end;
+          reqs.push(upd(sid, r, 0, fullRowCells(f, r, r === sheet.meta.first, prevEnd)));
+        });
+        rewritten[lastRow] = true;
+      }
+      plan.diffs.forEach(function(d){
+        if(d.choice === 'app' && !rewritten[d.sheet.row]) inputUpdates(sid, d.sheet.row, d.app, d.fields).forEach(function(q){ reqs.push(q); });
+      });
+      if(plan.rates && plan.rates.choice === 'app'){
+        reqs.push(upd(sid, 1, 18, [numV(S.rate)]));
+        reqs.push(upd(sid, 2, 18, [numV(S.landing)]));
+      }
+
+      if(reqs.length){
+        setSyncMsg('Writing to the sheet…');
+        await call('update_spreadsheet', { spreadsheetId:SHEET_ID, requests:reqs });
+      }
+
+      var added = plan.toApp.length, changedHere = 0;
+      plan.toApp.forEach(function(x){ var f = Object.assign({}, x.f); f.id = uid(); S.flights.push(f); });
+      plan.diffs.forEach(function(d){
+        if(d.choice === 'sheet'){
+          changedHere++;
+          S.flights = S.flights.map(function(f){ return f.id === d.app.id ? Object.assign({}, d.sheet.f, { id:f.id }) : f; });
+        }
+      });
+      if(plan.rates && plan.rates.choice === 'sheet'){ S.rate = plan.rates.sheet.rate; S.landing = plan.rates.sheet.landing; }
+      if(added || changedHere || (plan.rates && plan.rates.choice === 'sheet')) persist();
+      render();
+
+      setSyncMsg('Checking the result…');
+      var after = makePlan(await readSheet());
+      syncPlan = after; renderPlan();
+      var wrote = k + plan.diffs.filter(function(d){ return d.choice === 'app'; }).length;
+      var summary = k + (k === 1 ? ' flight' : ' flights') + ' added to the sheet, ' + added + ' added here, ' + (wrote - k + changedHere) + ' updated.';
+      setSyncMsg(planChanges(after) ? summary + ' Some differences remain, listed above.' : summary + ' Both sides now match.', planChanges(after) > 0);
+    }catch(e){
+      setSyncMsg(syncError(e), true);
+    }finally{
+      syncBusy = false; $('#syncCompare').disabled = false; renderPlan();
+    }
+  }
+
+  async function initMcp(){
+    try{
+      var m = (typeof claude !== 'undefined') ? await claude.use('mcp') : null;
+      if(m){ mcpApi = m; $('#syncBtn').hidden = false; }
+    }catch(e){}
+  }
+  $('#syncBtn').addEventListener('click', function(){ setSyncMsg(''); syncDlg.showModal(); runCompare(); });
+  $('#syncClose').addEventListener('click', function(){ syncDlg.close(); });
+  $('#syncCompare').addEventListener('click', runCompare);
+  $('#syncApply').addEventListener('click', applySync);
+
+  render();
+  connect();
+  initMcp();
+})();
+</script>
+</body>
+</html>

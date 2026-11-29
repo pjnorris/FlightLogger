@@ -1,0 +1,29 @@
+{
+  "name": "flightlogger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "dev": "DEV_RELOAD=1 node --watch src/server.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/",
+    "seed": "node dist/seed.js",
+    "backup": "node dist/backupCli.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.0",
+    "google-auth-library": "^9.15.0",
+    "hono": "^4.6.0",
+    "nodemailer": "^10.6.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "^5.9.0"
+  }
+}

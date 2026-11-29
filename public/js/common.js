@@ -1,0 +1,361 @@
+/* Shared helpers: DOM builder, API client, app state, dialogs and form builder. */
+export const $ = (s, root = document) => root.querySelector(s);
+
+/** h('div', {class:'x', onclick}, child, 'text', ...) */
+export function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (typeof attrs === 'string') e.className = attrs;
+  else if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k === 'value') e.value = v;
+      else if (v === true) e.setAttribute(k, '');
+      else e.setAttribute(k, v);
+    }
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+
+export async function api(path, method = 'GET', body) {
+  const opts = { method, headers: {} };
+  if (body instanceof Blob) { opts.headers['Content-Type'] = 'application/octet-stream'; opts.body = body; } // a file, sent as it is
+  else if (method !== 'GET' && method !== 'DELETE') { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body ?? {}); }
+  let r;
+  try { r = await fetch(path, opts); } catch { throw new Error('Cannot reach the server.'); }
+  if (r.status === 401) { location.href = '/login'; throw new Error('Not signed in.'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error || 'Request failed.'); e.code = data.code; e.data = data; throw e; }
+  return data;
+}
+
+/* ---------- shared state, loaded from /api/state ---------- */
+export const S = { me: null, planes: [], users: [], flights: [], maintenance: [], pendingApprovals: 0 };
+export const isAdmin = () => S.me?.role === 'admin';
+
+export async function loadState() {
+  Object.assign(S, await api('/api/state'));
+}
+export const userName = (id) => S.users.find((u) => u.id === id)?.name ?? 'Unknown';
+export const plane = (id) => S.planes.find((p) => p.id === id);
+export const planeReg = (id) => plane(id)?.registration ?? '–';
+export const activePlanes = () => S.planes.filter((p) => p.active);
+/** The aircraft an admin marked as the default, if it can be used. */
+export const defaultPlaneId = () => S.planes.find((p) => p.isDefault && p.active)?.id ?? '';
+/**
+ * Returns the default aircraft the first time this browser sees it (or sees it change), so a new default
+ * reaches everyone once, without overriding a choice they make afterwards. Returns '' otherwise.
+ */
+export function newDefaultPlane(key) {
+  const id = defaultPlaneId();
+  try {
+    const k = 'fl.seenDefault.' + key;
+    if (!id || localStorage.getItem(k) === id) return '';
+    localStorage.setItem(k, id);
+  } catch { /* storage unavailable: fall through and use it */ }
+  return id;
+}
+export const activeUsers = () => S.users.filter((u) => !u.status || u.status === 'active');
+
+/* ---------- airfield names (ICAO -> name), from /airfields.json ---------- */
+let airfields = null;
+export async function loadAirfields() {
+  if (airfields) return;
+  airfields = await fetch('/airfields.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+}
+/** Short name for an ICAO code, or '' when unknown. */
+export const airfieldName = (code) =>
+  (airfields?.[String(code || '').toUpperCase()] ?? '').replace(/\s+(International\s+)?(Airport|Aerodrome|Airfield|Airstrip)$/i, '');
+
+/** "EGLK – Blackbushe Airport" for a known code, else the code itself. */
+export function airfieldLabel(code) {
+  const c = String(code || '').trim().toUpperCase();
+  return airfields?.[c] ? `${c} – ${airfields[c]}` : c;
+}
+/** The ICAO code from what is in an airfield box: a leading 4-letter code (full entry), else the text as typed. */
+export function airfieldCode(text) {
+  const t = String(text || '').trim();
+  const m = /^([A-Za-z]{4})(?:\s|$)/.exec(t);
+  return (m ? m[1] : t).toUpperCase();
+}
+
+/** Airfields matching text typed so far, by ICAO code or name: [{code, name}], best first. */
+export function searchAirfields(text, limit = 8) {
+  const q = String(text || '').trim().toLowerCase();
+  if (!airfields || q.length < 2) return [];
+  const hits = [];
+  for (const [code, name] of Object.entries(airfields)) {
+    const c = code.toLowerCase(), n = name.toLowerCase();
+    const score = c === q ? 0 : c.startsWith(q) ? 1 : n.startsWith(q) ? 2 : n.includes(' ' + q) ? 3 : n.includes(q) ? 4 : -1;
+    if (score >= 0) hits.push({ code, name, score });
+  }
+  hits.sort((a, b) => a.score - b.score || a.code.localeCompare(b.code));
+  return hits.slice(0, limit);
+}
+
+/* ---------- dates ---------- */
+const p2 = (n) => String(n).padStart(2, '0');
+export const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+export const monthNow = () => todayISO().slice(0, 7);
+export function addMonth(key, n) {
+  const [y, m] = key.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}`;
+}
+export function monthLabel(key) {
+  const [y, m] = key.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+}
+export const fmtDateTime = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)} ${s.slice(11, 16)}` : '–');
+
+/* ---------- feedback ---------- */
+let toastTimer;
+export function toast(msg, bad = false) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false; t.classList.toggle('bad', bad);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 7000 : 3500);
+}
+
+/* ---------- generic dialog ---------- */
+/**
+ * modal({title, body, actions:[{label, kind:'primary'|'danger'|'', onClick(api), spacer}]})
+ * onClick may be async; returning false keeps the dialog open. api.error(msg) shows a message.
+ */
+export function modal({ title, body, actions = [], onClose, wide = false }) {
+  const dlg = h('dialog', { 'aria-label': title, class: wide ? 'wide' : null });
+  const err = h('div', { class: 'err', role: 'alert' });
+  const foot = h('div', 'dlg-foot');
+  const control = {
+    dlg,
+    close() { dlg.close(); },
+    error(msg) { err.textContent = msg || ''; },
+  };
+  const buttons = actions.map((a) => {
+    const b = h('button', { class: 'btn ' + (a.kind || '') + (a.spacer ? ' spacer' : ''), type: 'button', hidden: a.hidden }, a.label);
+    b.addEventListener('click', async () => {
+      control.error('');
+      b.disabled = true;
+      try {
+        const keep = await a.onClick?.(control, b);
+        if (keep !== false && a.closes !== false) dlg.close();
+      } catch (e) { control.error(e.message); }
+      finally { b.disabled = false; }
+    });
+    foot.append(b);
+    return b;
+  });
+  control.buttons = buttons;
+  dlg.append(h('div', 'dlg-head', h('h2', { text: title })), h('div', 'dlg-body', body, err), foot);
+  dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  return control;
+}
+
+export const cancelAction = { label: 'Cancel', kind: '' };
+
+export function confirmDialog(title, message, confirmLabel, onConfirm) {
+  return modal({ title, body: h('p', { text: message }), actions: [cancelAction, { label: confirmLabel, kind: 'danger', onClick: onConfirm }] });
+}
+
+/* ---------- form builder ---------- */
+/**
+ * fields: [{key,label,type,value,span,options:[[v,l]],hint,required,step,min,placeholder,autocomplete}]
+ * types: text email password number date time datetime-local select checkbox textarea
+ */
+export function form(fields, cols = 4) {
+  const inputs = {};
+  const grid = h('div', { class: 'grid' + (cols === 2 ? ' g2' : '') });
+  for (const f of fields) {
+    let input;
+    const id = 'ff-' + f.key + '-' + Math.random().toString(36).slice(2, 7);
+    if (f.type === 'select') {
+      input = h('select', { id }, (f.options || []).map(([v, l]) => h('option', { value: v }, l)));
+      input.value = f.value ?? '';
+    } else if (f.type === 'textarea') {
+      input = h('textarea', { id, maxlength: f.max || 500 });
+      input.value = f.value ?? '';
+    } else if (f.type === 'datetime') {
+      input = h('input', { id, type: 'text', readonly: true, autocomplete: 'off', placeholder: 'dd/mm/yyyy hh:mm' });
+      dateTimeBox(input, { min: f.min, minuteStep: f.minuteStep });
+      input.value = f.value ?? '';
+    } else if (f.type === 'date') {
+      input = h('input', { id, type: 'text', readonly: true, autocomplete: 'off', placeholder: 'dd/mm/yyyy' });
+      dateTimeBox(input, { mode: 'date', min: f.min });
+      input.value = f.value ?? '';
+    } else {
+      input = h('input', { id, type: f.type || 'text', step: f.step, min: f.min, max: f.max, placeholder: f.placeholder, autocomplete: f.autocomplete || 'off', spellcheck: 'false' });
+      if (f.type === 'checkbox') input.checked = !!f.value; else input.value = f.value ?? '';
+    }
+    if (f.disabled) input.disabled = true;
+    if (f.type === 'number' && f.step === '0.01') twoDecimals(input);
+    inputs[f.key] = input;
+    const label = h('label', { for: id }, f.label);
+    const wrap = f.type === 'checkbox'
+      ? h('div', { class: 'field span' + (f.span || 4), style: 'justify-content:flex-end' }, h('label', { class: 'check', for: id }, input, f.label), f.hint && h('span', { class: 'hint' }, f.hint))
+      : h('div', { class: 'field span' + (f.span || 4) }, label, input, f.hint && h('span', { class: 'hint' }, f.hint));
+    if (f.hidden) wrap.hidden = true;
+    grid.append(wrap);
+  }
+  return {
+    el: grid, inputs,
+    values() {
+      const out = {};
+      for (const [k, i] of Object.entries(inputs)) out[k] = i.type === 'checkbox' ? i.checked : i.value;
+      return out;
+    },
+  };
+}
+
+export const pounds = (p) => (p / 100).toFixed(2);
+/** Show money in a box with two decimal places when the user leaves it ("180" -> "180.00"). */
+export function twoDecimals(input) {
+  input.addEventListener('blur', () => {
+    const n = Number(input.value);
+    if (input.value.trim() !== '' && Number.isFinite(n) && n >= 0) input.value = n.toFixed(2);
+  });
+}
+export const optionsOf = (list, label) => list.map((x) => [x.id, label(x)]);
+
+/** Set by app.js so any view can ask for a fresh state load and redraw. */
+export const app = { async rerender() {} };
+
+/* ---------- date and time picker: the same in every browser ---------- */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const pad = (n) => String(n).padStart(2, '0');
+
+/**
+ * Turns a readonly text input into a picker that looks the same everywhere.
+ * opts.mode 'datetime' (default): value 'YYYY-MM-DDTHH:MM', shown dd/mm/yyyy hh:mm.
+ * opts.mode 'date': value 'YYYY-MM-DD', shown dd/mm/yyyy.   opts.mode 'time': value 'HH:MM' (24-hour).
+ * opts.min is the earliest selectable day. opts.clearable adds a Clear button. input.value reads and writes the raw value.
+ */
+export function dateTimeBox(input, opts = {}) {
+  const mode = opts.mode ?? 'datetime';
+  const hasDate = mode !== 'time', hasTime = mode !== 'date';
+  const clearable = opts.clearable ?? mode !== 'datetime';
+  const step = opts.minuteStep ?? 1; // minute buttons shown every `step` minutes
+  const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  let iso = '';
+  const fmt = (v) => {
+    if (!v) return '';
+    if (mode === 'time') return v;
+    const d = `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}`;
+    return mode === 'date' ? d : `${d} ${v.slice(11, 16)}`;
+  };
+  const show = (v) => proto.set.call(input, fmt(v));
+  Object.defineProperty(input, 'value', { get: () => iso, set: (v) => { iso = v || ''; show(iso); }, configurable: true });
+  input.classList.add('dtp-input');
+  input.readOnly = true;
+  input.autocomplete = 'off';
+  if (!input.placeholder) input.placeholder = { datetime: 'dd/mm/yyyy hh:mm', date: 'dd/mm/yyyy', time: 'hh:mm' }[mode];
+
+  const minDay = opts.min ? opts.min.slice(0, 10) : '';
+  let view = ''; // YYYY-MM being shown
+  const pop = h('div', { class: 'dtp', hidden: true, role: 'dialog', 'aria-label': 'Choose ' + (mode === 'time' ? 'a time' : mode === 'date' ? 'a date' : 'date and time') });
+
+  const commit = (next) => {
+    iso = next; show(iso);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  // current parts, with sensible defaults when empty
+  const parts = () => {
+    if (mode === 'time') return { date: '', hh: iso.slice(0, 2) || '', mm: iso.slice(3, 5) || '' };
+    const v = iso || `${minDay || todayISO()}T09:00`;
+    return { date: v.slice(0, 10), hh: v.slice(11, 13) || '09', mm: v.slice(14, 16) || '00' };
+  };
+  const join = (date, hh, mm) => (mode === 'time' ? `${hh}:${mm}` : mode === 'date' ? date : `${date}T${hh}:${mm}`);
+
+  const calendar = () => {
+    const { date } = parts();
+    const [y, m] = view.split('-').map(Number);
+    const first = new Date(y, m - 1, 1);
+    const lead = (first.getDay() + 6) % 7;
+    const count = Math.ceil((lead + new Date(y, m, 0).getDate()) / 7) * 7;
+    const days = Array.from({ length: count }, (_, i) => new Date(y, m - 1, 1 - lead + i));
+    const today = todayISO();
+    const go = (n) => { view = addMonth(view, n); render(); };
+    return [
+      h('div', 'dtp-head',
+        h('button', { type: 'button', class: 'btn small', 'aria-label': 'Previous month', onclick: () => go(-1) }, '‹'),
+        h('b', null, `${MONTHS[m - 1]} ${y}`),
+        h('button', { type: 'button', class: 'btn small', 'aria-label': 'Next month', onclick: () => go(1) }, '›')),
+      h('div', 'dtp-grid', ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => h('span', 'dow', d[0])),
+        days.map((d) => {
+          const ds = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          return h('button', {
+            type: 'button', disabled: !!minDay && ds < minDay, 'aria-label': ds,
+            class: 'd' + (iso && ds === date ? ' on' : '') + (ds === today ? ' today' : '') + (d.getMonth() + 1 !== m ? ' out' : ''),
+            onclick: () => {
+              const p = parts();
+              commit(join(ds, p.hh, p.mm));
+              view = ds.slice(0, 7);
+              if (mode === 'date') close(); else render();
+            },
+          }, String(d.getDate()));
+        })),
+    ];
+  };
+
+  const clock = () => {
+    const { hh, mm } = parts();
+    const pick = (kind, v) => {
+      const p = parts();
+      const nh = kind === 'h' ? v : p.hh || '00', nm = kind === 'm' ? v : p.mm || '00';
+      commit(join(p.date, nh, nm));
+      if (mode === 'time' && kind === 'm') close(); // hour then minute completes a time
+      else render();
+    };
+    const cell = (kind, v, on) => h('button', { type: 'button', class: 'd' + (on ? ' on' : ''), onclick: () => pick(kind, v) }, v);
+    return [
+      h('div', 'dtp-label', 'Hour (24h)'),
+      h('div', 'dtp-hours', Array.from({ length: 24 }, (_, i) => cell('h', pad(i), pad(i) === hh))),
+      h('div', 'dtp-label', 'Minute'),
+      h('div', 'dtp-mins' + (step > 1 ? ' q' : ''), Array.from({ length: Math.floor(60 / step) }, (_, i) => cell('m', pad(i * step), pad(i * step) === mm))),
+    ];
+  };
+
+  const render = () => {
+    const foot = h('div', 'dtp-time',
+      clearable && h('button', { type: 'button', class: 'btn small', onclick: () => { commit(''); close(); } }, 'Clear'),
+      h('span'),
+      mode !== 'date' && h('button', { type: 'button', class: 'btn small primary', onclick: close }, 'Done'));
+    pop.replaceChildren(...(hasDate ? calendar() : []), ...(hasTime ? clock() : []), foot);
+    pop.classList.toggle('dtp-wide', hasDate && hasTime);
+  };
+
+  const place = () => {
+    const r = input.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+    const below = r.bottom + 4;
+    pop.style.top = (below + pop.offsetHeight > innerHeight ? Math.max(8, r.top - pop.offsetHeight - 4) : below) + 'px';
+  };
+  function open() {
+    if (!pop.hidden || input.disabled) return;
+    view = (iso || `${minDay || todayISO()}`).slice(0, 7);
+    if (mode === 'time') view = todayISO().slice(0, 7);
+    render();
+    (input.closest('dialog') ?? document.body).append(pop); // a modal dialog sits in the top layer, so the picker must live inside it
+    pop.hidden = false; place();
+    setTimeout(() => document.addEventListener('mousedown', away), 0);
+  }
+  function close() { pop.hidden = true; document.removeEventListener('mousedown', away); }
+  function away(e) { if (!pop.contains(e.target) && e.target !== input) close(); }
+
+  // Opens on click or Enter, not on focus: a dialog focuses its first field by itself and must not pop the picker open.
+  input.addEventListener('click', open);
+  pop.addEventListener('mousedown', (e) => e.preventDefault()); // clicks inside keep the focus on the box
+  input.addEventListener('blur', (e) => { if (!pop.contains(e.relatedTarget)) close(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !pop.hidden) { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); open(); }
+    else if ((e.key === 'Backspace' || e.key === 'Delete') && clearable) { e.preventDefault(); commit(''); }
+  });
+  // remove the picker with its dialog
+  new MutationObserver(() => { if (!input.isConnected) { close(); pop.remove(); } }).observe(document.body, { childList: true, subtree: true });
+}

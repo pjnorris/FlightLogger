@@ -1,0 +1,705 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/app.ts';
+import { Store } from '../src/db.ts';
+import { Sessions, Throttle } from '../src/auth.ts';
+import { Mailer } from '../src/mail.ts';
+import { ensureAdmin } from '../src/bootstrap.ts';
+
+class FakeMailer extends Mailer {
+  sent: { to: string | string[]; subject: string; text: string }[] = [];
+  on = true;
+  override configured() { return this.on; }
+  override async send(to: string | string[], subject: string, text: string) { this.sent.push({ to, subject, text }); }
+}
+
+function setup(today = '2026-08-01') {
+  const store = new Store(':memory:');
+  const { admin } = ensureAdmin(store, { ADMIN_EMAIL: 'boss@club.test', ADMIN_PASSWORD: 'correct-horse-battery' });
+  const mailer = new FakeMailer(store, 'secret');
+  const app = createApp({
+    store, mailer, sessions: new Sessions('secret'), throttle: new Throttle(),
+    secureCookie: false, backupDir: '/tmp/none', backupKeep: 3, today: () => today,
+    publicDir: new URL('../public', import.meta.url).pathname, srcDir: new URL('../src', import.meta.url).pathname,
+  });
+  return { store, mailer, app, admin };
+}
+type App = ReturnType<typeof setup>['app'];
+
+async function call(app: App, method: string, path: string, body?: unknown, cookie = '') {
+  const res = await app.request(path, {
+    method,
+    headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json: any = null;
+  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { res, json, text, cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+async function login(app: App, email: string, password: string) {
+  const r = await call(app, 'POST', '/api/login', { email, password });
+  assert.equal(r.res.status, 200, r.text);
+  return r.cookie;
+}
+/** Create an active standard user through the admin API and sign them in. */
+async function makeUser(app: App, adminCookie: string, email = 'pat@club.test', name = 'Pat Pilot') {
+  const r = await call(app, 'POST', '/api/admin/users', { name, email, password: 'another-long-password', role: 'user' }, adminCookie);
+  assert.equal(r.res.status, 201, r.text);
+  return { id: r.json.user.id as string, cookie: await login(app, email, 'another-long-password') };
+}
+const flightBody = (planeId: string, extra = {}) => ({
+  date: '2026-09-01', from: 'EGLK', to: 'EGLK', off: '10:00', on: '11:00', takeoff: '10:05', land: '10:55', tachoStart: 1000, tachoEnd: 1010, planeId, ...extra,
+});
+
+test('the default admin is created and can sign in; wrong passwords cannot', async () => {
+  const { app } = setup();
+  assert.equal((await call(app, 'POST', '/api/login', { email: 'boss@club.test', password: 'nope' })).res.status, 401);
+  assert.equal((await call(app, 'GET', '/api/state')).res.status, 401);
+  const cookie = await login(app, 'BOSS@club.test', 'correct-horse-battery');
+  const me = await call(app, 'GET', '/api/me', undefined, cookie);
+  assert.equal(me.json.user.role, 'admin');
+});
+
+test('the app shell redirects to login without a session', async () => {
+  const { app } = setup();
+  const r = await app.request('/');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), '/login');
+});
+
+test('registration: confirm email, then wait for approval, then sign in', async () => {
+  const { app, mailer } = setup();
+  const reg = await call(app, 'POST', '/api/register', { name: 'New Pilot', email: 'new@club.test', password: 'a-long-password-1' });
+  assert.equal(reg.res.status, 200);
+  const link = mailer.sent[0]!.text.match(/token=([\w-]+)/)![1]!;
+  // cannot sign in before confirming
+  assert.equal((await call(app, 'POST', '/api/login', { email: 'new@club.test', password: 'a-long-password-1' })).res.status, 403);
+  const verify = await app.request('/verify?token=' + link);
+  assert.equal(verify.headers.get('location'), '/login?notice=verified');
+  // admins are told someone is waiting
+  assert.ok(mailer.sent.some((m) => String(m.to).includes('boss@club.test') && /waiting for approval/.test(m.subject)));
+  // confirmed but not approved
+  const waiting = await call(app, 'POST', '/api/login', { email: 'new@club.test', password: 'a-long-password-1' });
+  assert.equal(waiting.res.status, 403);
+  assert.match(waiting.json.error, /approve/);
+  // a link only works once
+  assert.equal((await app.request('/verify?token=' + link)).headers.get('location'), '/login?notice=badlink');
+  // admin approves
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const users = await call(app, 'GET', '/api/admin/users', undefined, adminCookie);
+  const pending = users.json.users.find((u: any) => u.email === 'new@club.test');
+  assert.equal(pending.status, 'pending_approval');
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + pending.id, { status: 'active' }, adminCookie)).res.status, 200);
+  assert.ok(mailer.sent.some((m) => m.to === 'new@club.test' && /approved/.test(m.subject)));
+  await login(app, 'new@club.test', 'a-long-password-1');
+});
+
+test('registration is unavailable without email and can be closed', async () => {
+  const { app, mailer } = setup();
+  mailer.on = false;
+  assert.equal((await call(app, 'POST', '/api/register', { name: 'X', email: 'x@club.test', password: 'a-long-password-1' })).res.status, 503);
+  mailer.on = true;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  await call(app, 'PUT', '/api/admin/general', { baseUrl: '', allowRegistration: false }, adminCookie);
+  assert.equal((await call(app, 'POST', '/api/register', { name: 'X', email: 'x@club.test', password: 'a-long-password-1' })).res.status, 403);
+});
+
+test('registering an existing address gives the same answer and creates nothing', async () => {
+  const { app, store } = setup();
+  const r = await call(app, 'POST', '/api/register', { name: 'Dup', email: 'boss@club.test', password: 'a-long-password-1' });
+  assert.equal(r.res.status, 200);
+  assert.equal(store.listUsers().length, 1);
+});
+
+test('password reset by email, which also signs out old sessions', async () => {
+  const { app, mailer } = setup();
+  const old = await login(app, 'boss@club.test', 'correct-horse-battery');
+  await call(app, 'POST', '/api/forgot', { email: 'boss@club.test' });
+  const token = mailer.sent.at(-1)!.text.match(/reset=([\w-]+)/)![1]!;
+  assert.equal((await call(app, 'POST', '/api/reset', { token, password: 'short' })).res.status, 400);
+  assert.equal((await call(app, 'POST', '/api/reset', { token, password: 'brand-new-password' })).res.status, 200);
+  assert.equal((await call(app, 'POST', '/api/reset', { token, password: 'brand-new-password' })).res.status, 400);
+  assert.equal((await call(app, 'GET', '/api/me', undefined, old)).res.status, 401);
+  await login(app, 'boss@club.test', 'brand-new-password');
+});
+
+test('standard users see flights without any costs; admins see everything', async () => {
+  const { app, store, admin } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  // admin logs a flight with a payment
+  const f = await call(app, 'POST', '/api/flights', flightBody(plane.id, { paidPence: 5000, paidOn: '2026-09-02' }), adminCookie);
+  assert.equal(f.res.status, 201);
+  assert.equal(f.json.flight.userId, admin.id);
+
+  const patState = await call(app, 'GET', '/api/state', undefined, pat.cookie);
+  assert.equal(patState.json.flights.length, 1, 'standard users see everyone\'s flights');
+  const seen = patState.json.flights[0];
+  for (const k of ['ratePence', 'landingPence', 'paidPence', 'paidOn', 'landings']) assert.equal(k in seen, false, `${k} must not be exposed`);
+  assert.equal(seen.tachoEnd, 1010);
+  assert.equal('ratePence' in patState.json.planes[0], false);
+  assert.equal('email' in patState.json.users[0], false);
+  assert.equal(JSON.stringify(patState.json).includes('5000'), false);
+
+  const adminState = await call(app, 'GET', '/api/state', undefined, adminCookie);
+  assert.equal(adminState.json.flights[0].paidPence, 5000);
+  assert.equal(adminState.json.planes[0].ratePence, 18000);
+});
+
+test('standard users can log and edit their own flights but cannot touch costs or others\' flights', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const adminFlight = (await call(app, 'POST', '/api/flights', flightBody(plane.id), adminCookie)).json.flight;
+
+  // pat tries to smuggle in rates, payment and another pilot
+  const mine = await call(app, 'POST', '/api/flights', flightBody(plane.id, { ratePence: 1, landingPence: 1, paidPence: 99999, paidOn: '2026-09-03', userId: adminFlight.userId, landings: 5 }), pat.cookie);
+  assert.equal(mine.res.status, 201);
+  const stored = store.getFlight(mine.json.flight.id)!;
+  assert.equal(stored.userId, pat.id);
+  assert.equal(stored.ratePence, 18000);
+  assert.equal(stored.paidPence, null);
+  assert.equal(stored.landings, 1, 'the landing count follows the destination being the home airfield');
+
+  const edit = await call(app, 'PUT', '/api/flights/' + stored.id, flightBody(plane.id, { tachoEnd: 1020, ratePence: 5, paidPence: 100 }), pat.cookie);
+  assert.equal(edit.res.status, 200);
+  const after = store.getFlight(stored.id)!;
+  assert.equal(after.tachoEnd, 1020);
+  assert.equal(after.ratePence, 18000);
+  assert.equal(after.paidPence, null);
+
+  assert.equal((await call(app, 'PUT', '/api/flights/' + adminFlight.id, flightBody(plane.id), pat.cookie)).res.status, 403);
+  assert.equal((await call(app, 'DELETE', '/api/flights/' + adminFlight.id, undefined, pat.cookie)).res.status, 403);
+  assert.equal((await call(app, 'DELETE', '/api/flights/' + stored.id, undefined, pat.cookie)).res.status, 200);
+});
+
+test('admin-only endpoints reject standard users', async () => {
+  const { app } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  for (const [m, p] of [['GET', '/api/admin/users'], ['GET', '/api/admin/smtp'], ['GET', '/api/admin/export.csv'], ['GET', '/api/admin/backups'], ['POST', '/api/admin/planes']] as const) {
+    const r = await call(app, m, p, m === 'POST' ? {} : undefined, pat.cookie);
+    assert.equal(r.res.status, 403, `${m} ${p}`);
+  }
+});
+
+test('bookings: everyone sees them with names, owners edit their own, admins edit any, clashes are refused', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const sam = await makeUser(app, adminCookie, 'sam@club.test', 'Sam');
+  const slot = { planeId: plane.id, start: '2026-09-05T09:00', end: '2026-09-05T11:00', notes: 'local' };
+
+  const b = await call(app, 'POST', '/api/bookings', slot, pat.cookie);
+  assert.equal(b.res.status, 201);
+  assert.equal(b.json.booking.userId, pat.id);
+
+  const seenBySam = await call(app, 'GET', '/api/bookings?month=2026-09', undefined, sam.cookie);
+  assert.equal(seenBySam.json.bookings.length, 1);
+  assert.equal(seenBySam.json.bookings[0].userId, pat.id);
+
+  const clash = await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-09-05T10:00', end: '2026-09-05T12:00' }, sam.cookie);
+  assert.equal(clash.res.status, 409);
+  assert.match(clash.json.error, /Pat Pilot/);
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-09-05T11:00', end: '2026-09-05T12:00' }, sam.cookie)).res.status, 201);
+
+  assert.equal((await call(app, 'PUT', '/api/bookings/' + b.json.booking.id, { ...slot, notes: 'mine now' }, sam.cookie)).res.status, 403);
+  assert.equal((await call(app, 'DELETE', '/api/bookings/' + b.json.booking.id, undefined, sam.cookie)).res.status, 403);
+  assert.equal((await call(app, 'PUT', '/api/bookings/' + b.json.booking.id, { ...slot, notes: 'changed' }, pat.cookie)).res.status, 200);
+  assert.equal((await call(app, 'PUT', '/api/bookings/' + b.json.booking.id, { ...slot, notes: 'admin edit' }, adminCookie)).res.status, 200);
+  // a standard user cannot book on behalf of someone else
+  const forged = await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-09-06T09:00', end: '2026-09-06T10:00', userId: pat.id }, sam.cookie);
+  assert.equal(forged.json.booking.userId, sam.id);
+  // but an admin can
+  const onBehalf = await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-09-07T09:00', end: '2026-09-07T10:00', userId: pat.id }, adminCookie);
+  assert.equal(onBehalf.json.booking.userId, pat.id);
+  assert.equal((await call(app, 'DELETE', '/api/bookings/' + b.json.booking.id, undefined, adminCookie)).res.status, 200);
+});
+
+test('unavailable periods block bookings and report affected ones', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  await call(app, 'POST', '/api/bookings', { planeId: plane.id, start: '2026-10-02T09:00', end: '2026-10-02T10:00' }, adminCookie);
+  const blk = await call(app, 'POST', `/api/admin/planes/${plane.id}/blocks`, { start: '2026-10-01T00:00', end: '2026-10-03T00:00', reason: 'Annual' }, adminCookie);
+  assert.equal(blk.res.status, 201);
+  assert.equal(blk.json.affectedBookings, 1);
+  const r = await call(app, 'POST', '/api/bookings', { planeId: plane.id, start: '2026-10-01T09:00', end: '2026-10-01T10:00' }, adminCookie);
+  assert.equal(r.res.status, 409);
+  assert.match(r.json.error, /Annual/);
+  assert.equal((await call(app, 'POST', '/api/bookings', { planeId: plane.id, start: '2026-10-03T09:00', end: '2026-10-03T10:00' }, adminCookie)).res.status, 201);
+});
+
+test('the last active admin cannot be demoted, disabled or deleted; users with records are disabled not deleted', async () => {
+  const { app, admin, store } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + admin.id, { role: 'user' }, adminCookie)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + admin.id, { status: 'disabled' }, adminCookie)).res.status, 400);
+  assert.equal((await call(app, 'DELETE', '/api/admin/users/' + admin.id, undefined, adminCookie)).res.status, 400);
+  const pat = await makeUser(app, adminCookie);
+  await call(app, 'POST', '/api/flights', flightBody(store.listPlanes()[0]!.id), pat.cookie);
+  assert.equal((await call(app, 'DELETE', '/api/admin/users/' + pat.id, undefined, adminCookie)).res.status, 409);
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + pat.id, { status: 'disabled' }, adminCookie)).res.status, 200);
+  assert.equal((await call(app, 'GET', '/api/me', undefined, pat.cookie)).res.status, 401, 'disabling signs the user out');
+});
+
+test('SMTP settings never return the password, and a blank password keeps the old one', async () => {
+  const { app, store } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const put = await call(app, 'PUT', '/api/admin/smtp', { host: 'smtp.club.test', port: 587, secure: false, user: 'u', pass: 's3cret', from: 'Log <log@club.test>' }, adminCookie);
+  assert.equal(put.res.status, 200);
+  assert.equal(JSON.stringify(put.json).includes('s3cret'), false);
+  assert.equal(put.json.config.passSet, true);
+  assert.ok(store.kv('smtp.pass')!.startsWith('enc:'));
+  const before = store.kv('smtp.pass');
+  await call(app, 'PUT', '/api/admin/smtp', { host: 'smtp.club.test', port: 465, secure: true, user: 'u', pass: '', from: 'Log <log@club.test>' }, adminCookie);
+  assert.equal(store.kv('smtp.pass'), before);
+});
+
+test('CSV import previews, skips duplicates and reports bad rows', async () => {
+  const { app, store, admin } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const csv = 'date,from,to,off,on,takeoff,landing,start,end,landing_fee,paid_on,transferred\n'
+    + '2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,\n'
+    + '2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,\n'
+    + 'bad,EGLK,EGHO,,,,,1,2,0,,\n';
+  const base = { csv, planeId: plane.id, userId: admin.id };
+  const preview = await call(app, 'POST', '/api/admin/import', base, adminCookie);
+  assert.deepEqual([preview.json.toAdd, preview.json.errors.length, preview.json.committed], [2, 1, false]);
+  assert.equal(store.count(), 0);
+  assert.equal((await call(app, 'POST', '/api/admin/import', { ...base, commit: true }, adminCookie)).res.status, 400);
+  const good = csv.split('\n').slice(0, 3).join('\n') + '\n';
+  const done = await call(app, 'POST', '/api/admin/import', { ...base, csv: good, commit: true }, adminCookie);
+  assert.equal(done.json.toAdd, 2);
+  assert.equal(store.count(), 2);
+  assert.equal(store.listFlights()[1]!.paidPence, 9600);
+  const again = await call(app, 'POST', '/api/admin/import', { ...base, csv: good, commit: true }, adminCookie);
+  assert.deepEqual([again.json.toAdd, again.json.duplicates], [0, 2]);
+});
+
+test('CSV export keeps a running balance per pilot', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  await call(app, 'POST', '/api/flights', flightBody(plane.id, { date: '2026-09-01', off: '09:00' }), adminCookie);
+  await call(app, 'POST', '/api/flights', flightBody(plane.id, { date: '2026-09-02', off: '09:00' }), pat.cookie);
+  const csv = (await call(app, 'GET', '/api/admin/export.csv', undefined, adminCookie)).text.trim().split('\n');
+  assert.equal(csv.length, 3);
+  assert.match(csv[0]!, /Aircraft,Pilot,Hourly rate/);
+  // each flight is its pilot's first, so the balance is that flight's own charge. The admin's has no landing fee set, Pat's follows the destination.
+  assert.match(csv[1]!, /,180\.00,G-ABCD,Administrator,180\.00,24\.00,Flight,,1,0$/);
+  assert.match(csv[2]!, /,204\.00,G-ABCD,Pat Pilot,180\.00,24\.00,Flight,,1,0$/);
+});
+
+test('the account page: change password signs out other sessions but not this one', async () => {
+  const { app } = setup();
+  const a = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const b = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const r = await call(app, 'POST', '/api/me/password', { current: 'correct-horse-battery', password: 'a-new-long-password' }, a);
+  assert.equal(r.res.status, 200);
+  assert.equal((await call(app, 'GET', '/api/me', undefined, r.cookie)).res.status, 200);
+  assert.equal((await call(app, 'GET', '/api/me', undefined, b)).res.status, 401);
+  assert.equal((await call(app, 'POST', '/api/me/password', { current: 'wrong', password: 'whatever-long-pass' }, r.cookie)).res.status, 400);
+});
+
+test('time checks are strict, but a saved flight keeps working when its times are untouched', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const bad = { off: '08:50', on: '10:04', takeoff: '09:04', land: '10:04' }; // landing equals on blocks
+  const refused = await call(app, 'POST', '/api/flights', flightBody(plane.id, bad), adminCookie);
+  assert.equal(refused.res.status, 400);
+  assert.match(refused.json.error, /Landing/);
+
+  // a flight already stored with such times (as imported or seeded) can still be edited
+  const seeded = { ...(await call(app, 'POST', '/api/flights', flightBody(plane.id), adminCookie)).json.flight };
+  const f = store.getFlight(seeded.id)!;
+  store.updateFlight({ ...f, ...bad });
+  const keep = await call(app, 'PUT', '/api/flights/' + f.id, flightBody(plane.id, { ...bad, tachoEnd: 1030 }), adminCookie);
+  assert.equal(keep.res.status, 200);
+  // but changing a time re-applies the check
+  const change = await call(app, 'PUT', '/api/flights/' + f.id, flightBody(plane.id, { ...bad, land: '10:03', takeoff: '08:50' }), adminCookie);
+  assert.equal(change.res.status, 400);
+  assert.match(change.json.error, /Take off/);
+});
+
+test('an admin can set the number of landings, and it is validated', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const ok = await call(app, 'POST', '/api/flights', flightBody(plane.id, { landings: 3 }), adminCookie);
+  assert.equal(ok.res.status, 201);
+  assert.equal(store.getFlight(ok.json.flight.id)!.landings, 3);
+  for (const bad of [-1, 21, 1.5]) assert.equal((await call(app, 'POST', '/api/flights', flightBody(plane.id, { landings: bad }), adminCookie)).res.status, 400);
+});
+
+test('maintenance flights: admins record them, they are never charged, and pilots cannot create them', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const m = await call(app, 'POST', '/api/flights', flightBody(plane.id, { kind: 'maintenance', notes: 'Engine run after oil change', landings: 3, paidPence: 500, paidOn: '2026-09-02' }), adminCookie);
+  assert.equal(m.res.status, 201);
+  const saved = store.getFlight(m.json.flight.id)!;
+  assert.equal(saved.kind, 'maintenance');
+  assert.equal(saved.notes, 'Engine run after oil change');
+  assert.equal(saved.landings, 0);
+  assert.equal(saved.paidPence, null);
+
+  const pat = await makeUser(app, adminCookie);
+  const tryIt = await call(app, 'POST', '/api/flights', flightBody(plane.id, { kind: 'maintenance', notes: 'x' }), pat.cookie);
+  assert.equal(store.getFlight(tryIt.json.flight.id)!.kind, 'flight');
+  const state = await call(app, 'GET', '/api/state', undefined, pat.cookie);
+  const seen = state.json.flights.find((f: any) => f.id === saved.id);
+  assert.equal(seen.kind, 'maintenance');
+  assert.equal('notes' in seen, false, 'notes stay with admins');
+});
+
+test('bookings before today can be viewed but not made, moved or cancelled', async () => {
+  const { app, store } = setup('2026-09-10');
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const slot = (day: string, extra = {}) => ({ planeId: plane.id, start: `2026-09-${day}T09:00`, end: `2026-09-${day}T11:00`, ...extra });
+
+  // nothing can be booked in the past, by anyone
+  assert.equal((await call(app, 'POST', '/api/bookings', slot('09'), pat.cookie)).res.status, 400);
+  assert.equal((await call(app, 'POST', '/api/bookings', slot('09'), adminCookie)).res.status, 400);
+  // today and later are fine
+  const today = await call(app, 'POST', '/api/bookings', slot('10'), pat.cookie);
+  assert.equal(today.res.status, 201);
+  const later = await call(app, 'POST', '/api/bookings', slot('12'), pat.cookie);
+  assert.equal(later.res.status, 201);
+  // cannot be moved into the past
+  assert.equal((await call(app, 'PUT', '/api/bookings/' + later.json.booking.id, slot('08'), pat.cookie)).res.status, 400);
+
+  // an old booking can still be seen but not changed or cancelled, even by an admin
+  const old = { id: 'old', ...slot('02'), userId: pat.id, notes: '' };
+  store.saveBooking(old);
+  const seen = await call(app, 'GET', '/api/bookings?month=2026-09', undefined, pat.cookie);
+  assert.ok(seen.json.bookings.some((b: any) => b.id === 'old'));
+  for (const cookie of [pat.cookie, adminCookie]) {
+    assert.equal((await call(app, 'PUT', '/api/bookings/old', { ...slot('02'), notes: 'x' }, cookie)).res.status, 400);
+    assert.equal((await call(app, 'DELETE', '/api/bookings/old', undefined, cookie)).res.status, 400);
+  }
+  assert.ok(store.getBooking('old'));
+});
+
+test('maintenance bookings: admins can make them, they block the slot, pilots cannot', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const slot = { planeId: plane.id, start: '2026-09-05T09:00', end: '2026-09-05T12:00' };
+
+  const m = await call(app, 'POST', '/api/bookings', { ...slot, kind: 'maintenance', notes: 'Annual' }, adminCookie);
+  assert.equal(m.res.status, 201);
+  assert.equal(m.json.booking.kind, 'maintenance');
+  // it blocks the same slot for everyone else
+  assert.equal((await call(app, 'POST', '/api/bookings', slot, pat.cookie)).res.status, 409);
+  // pilots see it as maintenance
+  const seen = await call(app, 'GET', '/api/bookings?month=2026-09', undefined, pat.cookie);
+  assert.equal(seen.json.bookings[0].kind, 'maintenance');
+  // a pilot cannot create one, even by asking
+  const sneaky = await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-09-06T09:00', end: '2026-09-06T10:00', kind: 'maintenance' }, pat.cookie);
+  assert.equal(sneaky.json.booking.kind, 'booking');
+});
+
+test('instructors: admins flag them, a booking can name one, and double-booking people is refused', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const sam = await makeUser(app, adminCookie, 'sam@club.test', 'Sam Student');
+  const ivy = await makeUser(app, adminCookie, 'ivy@club.test', 'Ivy Instructor');
+  const slot = { planeId: plane.id, start: '2026-09-05T09:00', end: '2026-09-05T11:00' };
+
+  // not an instructor yet
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, instructorId: ivy.id }, pat.cookie)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + ivy.id, { instructor: true }, adminCookie)).res.status, 200);
+  // pilots cannot make instructors
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + sam.id, { instructor: true }, pat.cookie)).res.status, 403);
+  // everyone sees who the instructors are
+  const state = await call(app, 'GET', '/api/state', undefined, pat.cookie);
+  assert.equal(state.json.users.find((u: any) => u.id === ivy.id).instructor, true);
+
+  const ok = await call(app, 'POST', '/api/bookings', { ...slot, instructorId: ivy.id }, pat.cookie);
+  assert.equal(ok.res.status, 201);
+  assert.equal(ok.json.booking.instructorId, ivy.id);
+  // the same instructor cannot take a second booking at the same time, even on another slot of the day
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-09-05T10:00', end: '2026-09-05T12:00', instructorId: ivy.id }, sam.cookie)).res.status, 409);
+  // an instructor cannot be their own instructor
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-09-06T09:00', end: '2026-09-06T10:00', instructorId: sam.id }, sam.cookie)).res.status, 400);
+  // removing the instructor works
+  const edit = await call(app, 'PUT', '/api/bookings/' + ok.json.booking.id, { ...slot, instructorId: '' }, pat.cookie);
+  assert.equal(edit.res.status, 200);
+  assert.equal(store.getBooking(ok.json.booking.id)!.instructorId, null);
+});
+
+test('passengers default to 0, are validated, and count towards the number on board in the CSV', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const none = await call(app, 'POST', '/api/flights', flightBody(plane.id), pat.cookie);
+  assert.equal(store.getFlight(none.json.flight.id)!.passengers, 0);
+  const two = await call(app, 'POST', '/api/flights', flightBody(plane.id, { passengers: 2}), pat.cookie);
+  assert.equal(two.res.status, 201);
+  assert.equal(store.getFlight(two.json.flight.id)!.passengers, 2);
+  for (const bad of [-1, 21, 1.5, 'x']) assert.equal((await call(app, 'POST', '/api/flights', flightBody(plane.id, { passengers: bad }), pat.cookie)).res.status, 400);
+  const csv = (await (await app.request('/api/admin/export.csv', { headers: { cookie: adminCookie } })).text()).split('\n');
+  assert.ok(csv.some((l) => l.endsWith(',Flight,,3,2')), 'pilot + 2 passengers = 3 on board');
+});
+
+test('aircraft details and the service record: admins record them, pilots never see them', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const body = { registration: plane.registration, description: plane.description, ratePence: plane.ratePence, landingPence: plane.landingPence, home: plane.home, active: true };
+  const up = await call(app, 'PUT', '/api/admin/planes/' + plane.id, { ...body, serviceIntervalT10: 500, details: { serial: ' 28-1234 ', engine: 'Lycoming O-320', arcExpiry: '2027-03-01', bogus: 'x' } }, adminCookie);
+  assert.equal(up.res.status, 200);
+  assert.deepEqual(store.getPlane(plane.id)!.details, { serial: '28-1234', engine: 'Lycoming O-320', arcExpiry: '2027-03-01' });
+  assert.equal((await call(app, 'PUT', '/api/admin/planes/' + plane.id, { ...body, details: { arcExpiry: 'soon' } }, adminCookie)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/planes/' + plane.id, { ...body, serviceIntervalT10: 5 }, adminCookie)).res.status, 400);
+
+  const s1 = await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13000, doneOn: '2026-08-01', notes: 'oil' }, adminCookie);
+  assert.equal(s1.res.status, 201);
+  const s2 = await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 43500, doneOn: '2026-09-01' }, adminCookie);
+  assert.equal(store.listServices().length, 2);
+  assert.equal((await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 1, doneOn: 'x' }, adminCookie)).res.status, 400);
+  const admState = await call(app, 'GET', '/api/state', undefined, adminCookie);
+  assert.equal(admState.json.services.length, 2);
+  const state = await call(app, 'GET', '/api/state', undefined, pat.cookie);
+  assert.deepEqual(state.json.services, []);
+  assert.equal('details' in state.json.planes[0], false);
+  assert.equal((await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 1, doneOn: '2026-01-01' }, pat.cookie)).res.status, 403);
+  const ed = await call(app, 'PUT', '/api/admin/services/' + s2.json.service.id, { tachoT10: 43600, doneOn: '2026-09-02', notes: 'fixed' }, adminCookie);
+  assert.equal(ed.res.status, 200);
+  assert.deepEqual(store.getService(s2.json.service.id), { id: s2.json.service.id, planeId: plane.id, tachoT10: 43600, doneOn: '2026-09-02', notes: 'fixed' });
+  assert.equal((await call(app, 'PUT', '/api/admin/services/' + s2.json.service.id, { tachoT10: 1, doneOn: 'x' }, adminCookie)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/services/' + s2.json.service.id, { tachoT10: 1, doneOn: '2026-01-01' }, pat.cookie)).res.status, 403);
+  assert.equal((await call(app, 'DELETE', '/api/admin/services/' + s2.json.service.id, undefined, adminCookie)).res.status, 200);
+  assert.equal(store.listServices().length, 1);
+});
+
+test('only one aircraft can be the default, and everyone is told which', async () => {
+  const { app, store } = setup();
+  const first = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const body = (p: any, extra = {}) => ({ registration: p.registration, description: p.description, ratePence: p.ratePence, landingPence: p.landingPence, home: p.home, active: true, ...extra });
+  const second = (await call(app, 'POST', '/api/admin/planes', body({ registration: 'G-ABCD', description: '', ratePence: 100, landingPence: 10, home: 'EGLK' }, { isDefault: true }), adminCookie)).json.plane;
+  assert.equal(second.isDefault, true);
+  assert.deepEqual(store.listPlanes().filter((p) => p.isDefault).map((p) => p.registration), ['G-ABCD']);
+  await call(app, 'PUT', '/api/admin/planes/' + first.id, body(first, { isDefault: true }), adminCookie);
+  assert.deepEqual(store.listPlanes().filter((p) => p.isDefault).map((p) => p.registration), [first.registration]);
+  const seen = (await call(app, 'GET', '/api/state', undefined, pat.cookie)).json.planes.filter((p: any) => p.isDefault);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].id, first.id);
+  await call(app, 'PUT', '/api/admin/planes/' + first.id, body(first, { isDefault: true, active: false }), adminCookie);
+  assert.equal(store.listPlanes().some((p) => p.isDefault), false, 'an inactive aircraft cannot be the default');
+  await call(app, 'PUT', '/api/admin/planes/' + second.id, body(second, { isDefault: true }), adminCookie);
+  await call(app, 'PUT', '/api/admin/planes/' + second.id, body(second, { isDefault: false }), adminCookie);
+  assert.equal(store.listPlanes().some((p) => p.isDefault), false);
+});
+
+test('every user is told the tacho at which the next service is due, once one is recorded', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const due = async (cookie: string) => (await call(app, 'GET', '/api/state', undefined, cookie)).json.planes.find((p: any) => p.id === plane.id).serviceDueT10;
+  assert.equal(await due(pat.cookie), null);
+  await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13000, doneOn: '2026-08-01' }, adminCookie);
+  await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13200, doneOn: '2026-09-01' }, adminCookie);
+  assert.equal(await due(pat.cookie), 43700);
+  assert.equal(await due(adminCookie), 43700);
+});
+
+test('bookings export lists every booking and maintenance slot, past and future, and is admin only', async () => {
+  const { app, store } = setup('2026-09-10');
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const slot = (day: string, extra = {}) => ({ planeId: plane.id, start: `2026-09-${day}T09:00`, end: `2026-09-${day}T11:30`, notes: 'n, with comma', ...extra });
+  assert.equal((await call(app, 'POST', '/api/bookings', slot('20'), pat.cookie)).res.status, 201);
+  assert.equal((await call(app, 'POST', '/api/bookings', slot('25', { kind: 'maintenance', notes: 'annual' }), adminCookie)).res.status, 201);
+  store.saveBooking?.({ id: 'old1', planeId: plane.id, userId: store.listUsers()[0]!.id, start: '2026-08-01T09:00', end: '2026-08-01T10:00', notes: 'past', kind: 'booking', instructorId: null });
+  const text = await (await app.request('/api/admin/export-bookings.csv', { headers: { cookie: adminCookie } })).text();
+  const lines = text.trim().split('\n');
+  assert.equal(lines[0], 'Start date,Start time,End date,End time,Aircraft,Pilot,Type,Instructor,Notes');
+  assert.equal(lines.length, 4, 'a past booking, a pilot booking and a maintenance slot');
+  assert.ok(lines.some((l) => l.startsWith('20/09/2026,09:00,20/09/2026,11:30,') && l.includes(',Booking,') && l.endsWith('"n, with comma"')));
+  assert.ok(lines.some((l) => l.includes(',Maintenance,')));
+  assert.equal((await app.request('/api/admin/export-bookings.csv', { headers: { cookie: pat.cookie } })).status, 403);
+});
+
+test('aircraft export has one row per aircraft with details and the latest service, and is admin only', async () => {
+  const { app, store } = setup();
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  await call(app, 'PUT', '/api/admin/planes/' + plane.id, { registration: plane.registration, description: plane.description, ratePence: plane.ratePence, landingPence: plane.landingPence, home: plane.home, active: true, isDefault: true, serviceIntervalT10: 500, details: { serial: '28-1', arcExpiry: '2027-03-01', notes: 'a, b' } }, adminCookie);
+  await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13000, doneOn: '2026-08-01' }, adminCookie);
+  await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 43300, doneOn: '2026-09-01' }, adminCookie);
+  const lines = (await (await app.request('/api/admin/export-aircraft.csv', { headers: { cookie: adminCookie } })).text()).trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0]!.startsWith('Registration,Description,Home airfield,Active,Default,Hourly rate'));
+  assert.ok(lines[1]!.startsWith(plane.registration + ','));
+  assert.ok(lines[1]!.includes(',28-1,'));
+  assert.ok(lines[1]!.includes(',01/03/2027,"a, b",01/09/2026,4330.0,4380.0,2'));
+  assert.equal((await app.request('/api/admin/export-aircraft.csv', { headers: { cookie: pat.cookie } })).status, 403);
+});
+
+test('import reads the file to see which export it is, and restores each one', async () => {
+  // Source system with data of every kind.
+  const a = setup('2026-08-01');
+  const planeA = a.store.listPlanes()[0]!;
+  const adminA = await login(a.app, 'boss@club.test', 'correct-horse-battery');
+  const patA = await makeUser(a.app, adminA);
+  await call(a.app, 'POST', '/api/flights', flightBody(planeA.id, { passengers: 1 }), patA.cookie);
+  await call(a.app, 'POST', '/api/bookings', { planeId: planeA.id, start: '2026-09-20T09:00', end: '2026-09-20T11:00', notes: 'trip' }, patA.cookie);
+  await call(a.app, 'PUT', '/api/admin/planes/' + planeA.id, { registration: planeA.registration, description: 'Warrior', ratePence: 17000, landingPence: 2500, home: 'EGLK', active: true, isDefault: true, serviceIntervalT10: 500, details: { serial: '28-1', arcExpiry: '2027-03-01' } }, adminA);
+  await call(a.app, 'POST', `/api/admin/planes/${planeA.id}/services`, { tachoT10: 13000, doneOn: '2026-08-01' }, adminA);
+  const get = async (p: string) => (await a.app.request(p, { headers: { cookie: adminA } })).text();
+  const flightsCsv = await get('/api/admin/export.csv'), bookingsCsv = await get('/api/admin/export-bookings.csv'), aircraftCsv = await get('/api/admin/export-aircraft.csv');
+
+  // A fresh system that has the same aircraft registration and pilot name, but nothing else.
+  const b = setup('2026-08-01');
+  const adminB = await login(b.app, 'boss@club.test', 'correct-horse-battery');
+  const patB = await makeUser(b.app, adminB);
+  const imp = (csv: string, commit: boolean, extra = {}) => call(b.app, 'POST', '/api/admin/import', { csv, commit, ...extra }, adminB);
+
+  // No aircraft or pilot chosen: the file names them.
+  const pf = await imp(flightsCsv, false);
+  assert.equal(pf.json.kind, 'flights');
+  assert.equal(pf.json.toAdd, 1);
+  assert.equal((await imp(flightsCsv, true)).json.committed, true);
+  const f = b.store.listFlights()[0]!;
+  assert.equal(f.userId, patB.id);
+  assert.equal(f.passengers, 1);
+  assert.equal((await imp(flightsCsv, false)).json.duplicates, 1, 'importing twice adds nothing');
+
+  const pb = await imp(bookingsCsv, false);
+  assert.equal(pb.json.kind, 'bookings');
+  assert.equal(pb.json.toAdd, 1);
+  await imp(bookingsCsv, true);
+  assert.equal(b.store.listBookings('0000-01-01T00:00', '9999-12-31T23:59')[0]!.userId, patB.id);
+  assert.equal((await imp(bookingsCsv, false)).json.duplicates, 1);
+
+  const pa = await imp(aircraftCsv, false);
+  assert.equal(pa.json.kind, 'aircraft');
+  assert.equal(pa.json.toUpdate, 1);
+  await imp(aircraftCsv, true);
+  const planeB = b.store.listPlanes()[0]!;
+  assert.equal(planeB.ratePence, 17000);
+  assert.equal(planeB.isDefault, true);
+  assert.equal(planeB.details.serial, '28-1');
+  assert.equal(b.store.listServices().length, 1);
+  assert.equal((await imp(aircraftCsv, false)).json.toUpdate, 0, 'nothing left to update');
+
+  // Unknown names are reported instead of guessed.
+  const bad = await imp(flightsCsv.replace('Pat Pilot', 'Nobody Here'), false, {});
+  assert.equal(bad.json.toAdd, 0);
+  assert.match(bad.json.errors[0].error, /Unknown pilot/);
+  // A booking that clashes with an existing one is refused.
+  const clash = bookingsCsv.replace('09:00,20/09/2026,11:00', '10:00,20/09/2026,12:00');
+  assert.match((await imp(clash, false)).json.errors[0].error, /already booked/);
+  assert.equal((await imp(clash, true)).res.status, 400);
+});
+
+test('settings export carries no passwords, and importing it restores the settings', async () => {
+  const a = setup();
+  const adminA = await login(a.app, 'boss@club.test', 'correct-horse-battery');
+  await call(a.app, 'PUT', '/api/admin/general', { baseUrl: 'https://flights.example.com/', allowRegistration: false }, adminA);
+  await call(a.app, 'PUT', '/api/admin/smtp', { host: 'smtp.example.com', port: 587, secure: false, user: 'me', pass: 'super-secret-pass', from: 'Log <log@example.com>' }, adminA);
+  const csv = await (await a.app.request('/api/admin/export-settings.csv', { headers: { cookie: adminA } })).text();
+  assert.ok(csv.startsWith('Setting,Value\n'));
+  assert.ok(csv.includes('Public address,https://flights.example.com\n'));
+  assert.ok(!csv.includes('super-secret-pass'), 'no passwords in the export');
+
+  const b = setup();
+  const adminB = await login(b.app, 'boss@club.test', 'correct-horse-battery');
+  const imp = (text: string, commit: boolean) => call(b.app, 'POST', '/api/admin/import', { csv: text, commit }, adminB);
+  const prev = await imp(csv, false);
+  assert.equal(prev.json.kind, 'settings');
+  assert.ok(prev.json.toUpdate >= 5);
+  assert.ok(prev.json.items.some((i: any) => i.title === 'SMTP host' && i.detail === 'blank → smtp.example.com'));
+  await imp(csv, true);
+  assert.equal(b.store.kv('base_url'), 'https://flights.example.com');
+  assert.equal(b.store.kv('allow_registration'), '0');
+  assert.equal(b.store.kv('smtp.host'), 'smtp.example.com');
+  assert.equal(b.store.kv('smtp.pass'), null, 'a password is never imported');
+  assert.equal((await imp(csv, false)).json.toUpdate, 0, 'nothing left to change');
+  // Bad values are listed, not applied.
+  const bad = await imp(csv.replace('SMTP port,587', 'SMTP port,abc').replace('SMTP host,smtp.example.com', 'Colour,blue'), false);
+  assert.equal(bad.json.errors.length, 2);
+  assert.equal((await imp(csv.replace('SMTP port,587', 'SMTP port,abc'), true)).res.status, 400);
+  assert.equal((await a.app.request('/api/admin/export-settings.csv')).status, 401);
+});
+
+
+test('restore: inspect, upload, restore from a backup, safety copy, and the sign-in key is kept', async () => {
+  const { mkdtempSync, readdirSync, existsSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'fl-restore-'));
+  const { store, admin } = setup();
+  const sessions = new Sessions('secret');
+  const real = createApp({
+    store, mailer: new FakeMailer(store, 'secret'), sessions, throttle: new Throttle(),
+    secureCookie: false, backupDir: dir, backupKeep: 5, today: () => '2026-08-01',
+    publicDir: new URL('../public', import.meta.url).pathname, srcDir: new URL('../src', import.meta.url).pathname,
+  });
+  const cookie = 'fl_session=' + sessions.issue(admin);
+  const plane = store.listPlanes()[0]!;
+  const flight = (date: string) => ({ date, from: 'EGLK', to: 'EGLK', offBlocks: '10:00', onBlocks: '11:00', tachoStart: 1, tachoEnd: 2, planeId: plane.id });
+  const post = (b: unknown) => call(real, 'POST', '/api/flights', b, cookie);
+
+  assert.equal((await post(flight('2026-07-01'))).res.status, 201);
+  const made = await call(real, 'POST', '/api/admin/backups', {}, cookie);
+  assert.equal(made.res.status, 201);
+  const name = made.json.backups[0].name as string;
+  store.setKv('secret_key', 'live-key');
+
+  assert.equal((await post(flight('2026-07-02'))).res.status, 201);
+  assert.equal(store.count(), 2);
+
+  const info = await call(real, 'GET', `/api/admin/backups/${name}/info`, undefined, cookie);
+  assert.equal(info.json.info.flights, 1);
+
+  assert.equal((await call(real, 'POST', '/api/admin/backups/restore', { name }, cookie)).res.status, 400);
+  assert.equal(store.count(), 2);
+
+  const r = await call(real, 'POST', '/api/admin/backups/restore', { name, confirm: 'RESTORE' }, cookie);
+  assert.equal(r.res.status, 200, r.text);
+  assert.equal(store.count(), 1);
+  assert.equal(store.kv('secret_key'), 'live-key');
+  assert.match(r.json.safety, /before-restore/);
+  assert.ok(existsSync(join(dir, r.json.safety)));
+
+  // The safety copy holds the 2-flight state, so the restore can be undone.
+  const undo = await call(real, 'POST', '/api/admin/backups/restore', { name: r.json.safety, confirm: 'RESTORE' }, cookie);
+  assert.equal(undo.res.status, 200, undo.text);
+  assert.equal(store.count(), 2);
+
+  const send = (body: BodyInit) => real.request('/api/admin/backups/upload', { method: 'POST', headers: { cookie, 'Content-Type': 'application/octet-stream' }, body });
+  assert.equal((await send('not a database')).status, 400);
+  assert.equal(readdirSync(dir).filter((f) => f.startsWith('upload-')).length, 0);
+  const up = await send(readFileSync(join(dir, name)));
+  assert.equal(up.status, 200);
+  const { token, info: upInfo } = await up.json() as any;
+  assert.equal(upInfo.flights, 1);
+  const rr = await call(real, 'POST', '/api/admin/backups/restore', { token, confirm: 'RESTORE' }, cookie);
+  assert.equal(rr.res.status, 200, rr.text);
+  assert.equal(store.count(), 1);
+  assert.equal(readdirSync(dir).filter((f) => f.startsWith('upload-')).length, 0);
+
+  assert.equal((await call(real, 'POST', '/api/admin/backups/restore', { name, confirm: 'RESTORE' })).res.status, 401);
+});

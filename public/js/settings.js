@@ -1,0 +1,460 @@
+import { fmtDate, fmtMoney, sortFlights } from '/calc.js';
+import {
+  S, api, app, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, modal, optionsOf, planeReg, pounds, toast,
+} from './common.js';
+
+const TABS = [
+  ['users', 'Users'], ['aircraft', 'Aircraft'], ['email', 'Email'],
+  ['data', 'Import / export'], ['backup', 'Backup'], ['general', 'General'],
+];
+
+export async function render(view, parts) {
+  const tab = TABS.some((t) => t[0] === parts[0]) ? parts[0] : 'users';
+  const body = h('div', 'stack');
+  view.append(h('div', 'wrap',
+    h('header', 'page-head', h('h1', null, 'Settings')),
+    h('nav', { class: 'subtabs', 'aria-label': 'Settings sections' }, TABS.map(([id, label]) => {
+      const a = h('a', { href: '#/settings/' + id }, label);
+      if (id === tab) a.setAttribute('aria-current', 'page');
+      if (id === 'users' && S.pendingApprovals) a.append(' ', h('span', { class: 'badge' }, S.pendingApprovals));
+      return a;
+    })),
+    body));
+  await sections[tab](body);
+}
+
+const saveBtn = (label, onClick) => h('button', { class: 'btn primary', type: 'button', onclick: onClick }, label);
+const empty = (cols, text) => h('tr', 'empty-row', h('td', { colspan: cols }, text));
+const row = (...cells) => h('tr', null, cells.map((c) => (c?.nodeType ? c : h('td', null, c))));
+function table(head, rows, emptyText) {
+  return h('div', 'scroll', h('table', null,
+    h('thead', null, h('tr', null, head.map((x) => h('th', null, x)))),
+    h('tbody', null, rows.length ? rows : empty(head.length, emptyText))));
+}
+const act = (...btns) => h('td', null, h('div', 'row-actions', btns));
+const btn = (label, onClick, cls = '') => h('button', { class: 'btn small ' + cls, type: 'button', onclick: onClick }, label);
+const done = async (msg) => { toast(msg); await app.rerender(); };
+
+/* ================= users ================= */
+const STATUS = {
+  active: ['Active', 'ok'], disabled: ['Disabled', 'muted'],
+  pending_approval: ['Waiting for approval', 'warn'], pending_email: ['Email not confirmed', 'muted'],
+};
+
+function userDialog(u) {
+  const f = form([
+    { key: 'name', label: 'Name', value: u?.name ?? '', span: 2 },
+    { key: 'email', label: 'Email', type: 'email', value: u?.email ?? '', span: 2, autocomplete: 'off' },
+    { key: 'role', label: 'Role', type: 'select', options: [['user', 'Pilot (no costs)'], ['admin', 'Administrator']], value: u?.role ?? 'user', span: 2 },
+    { key: 'instructor', label: 'Instructor (can be added to bookings)', type: 'checkbox', value: !!u?.instructor, span: 4 },
+    ...(u ? [{ key: 'status', label: 'Status', type: 'select', options: [['active', 'Active'], ['disabled', 'Disabled']], value: u.status === 'disabled' ? 'disabled' : 'active', span: 2, disabled: !['active', 'disabled'].includes(u.status) }] : []),
+    { key: 'password', label: u ? 'New password (leave blank to keep)' : 'Password', type: 'password', hint: 'At least 10 characters.', span: 4, autocomplete: 'new-password' },
+  ]);
+  modal({
+    title: u ? 'Edit ' + u.name : 'Add user', body: f.el,
+    actions: [cancelAction, {
+      label: 'Save', kind: 'primary',
+      onClick: async () => {
+        const v = f.values();
+        const body = { name: v.name, email: v.email, role: v.role, instructor: v.instructor };
+        if (u && ['active', 'disabled'].includes(u.status)) body.status = v.status;
+        if (v.password) body.password = v.password;
+        if (u) await api('/api/admin/users/' + u.id, 'PUT', body);
+        else await api('/api/admin/users', 'POST', { ...body, password: v.password });
+        await done(u ? 'User saved.' : 'User added.');
+      },
+    }],
+  });
+}
+
+async function users(box) {
+  const { users: list } = await api('/api/admin/users');
+  const pending = list.filter((u) => u.status === 'pending_approval');
+  if (pending.length) {
+    const rows = pending.map((u) => row(u.name, u.email, fmtDateTime(u.createdAt.slice(0, 16)),
+      act(
+        btn('Approve', async () => { await api('/api/admin/users/' + u.id, 'PUT', { status: 'active' }); await done(u.name + ' approved.'); }, 'primary'),
+        btn('Reject', () => confirmDialog('Reject ' + u.name + '?', 'Their registration will be removed.', 'Reject', async () => {
+          await api('/api/admin/users/' + u.id, 'DELETE');
+          await done('Registration removed.');
+        })))));
+    box.append(h('section', 'panel', h('h2', null, `Waiting for approval (${pending.length})`), table(['Name', 'Email', 'Registered', ''], rows, '')));
+  }
+  box.append(h('section', 'panel',
+    h('div', 'bar', h('h2', { class: 'grow' }, 'Users'), saveBtn('Add user', () => userDialog(null))),
+    table(['Name', 'Email', 'Role', 'Status', 'Last sign-in', ''], list.map((u) => {
+      const [label, kind] = STATUS[u.status] ?? [u.status, 'muted'];
+      return row(u.name, u.email, h('td', null, u.role === 'admin' ? 'Administrator' : 'Pilot', u.instructor && h('span', { class: 'pill ok', style: 'margin-left:6px' }, 'Instructor')), h('td', null, h('span', { class: 'pill ' + kind }, label)), u.lastLogin ? fmtDateTime(u.lastLogin.slice(0, 16).replace('T', 'T')) : '–',
+        act(
+          btn('Edit', () => userDialog(u)),
+          u.id === S.me.id ? null : u.inUse
+            ? btn(u.status === 'disabled' ? 'Enable' : 'Disable', async () => { await api('/api/admin/users/' + u.id, 'PUT', { status: u.status === 'disabled' ? 'active' : 'disabled' }); await done('Saved.'); })
+            : btn('Delete', () => confirmDialog('Delete ' + u.name + '?', 'This cannot be undone.', 'Delete', async () => { await api('/api/admin/users/' + u.id, 'DELETE'); await done('User deleted.'); }), 'danger')));
+    }), 'No users.'),
+    h('p', { class: 'note' }, 'Users with flights or bookings are disabled rather than deleted, so history keeps its names. Pilots see flights and tacho readings but never costs.')));
+}
+
+/* ================= aircraft ================= */
+let selectedPlane = '';
+
+/** What is recorded about each aircraft: key, label, kind, width, hint. */
+const DETAILS = [
+  ['manufacturer', 'Manufacturer / model', 'text', 2, 'e.g. Piper PA-28-161 Warrior II'],
+  ['serial', 'Serial number (c/n)', 'text', 2, ''],
+  ['year', 'Year built', 'number', 1, ''],
+  ['seats', 'Seats', 'number', 1, ''],
+  ['engine', 'Engine', 'text', 2, 'e.g. Lycoming O-320-D3G'],
+  ['propeller', 'Propeller', 'text', 2, ''],
+  ['fuel', 'Fuel grade', 'text', 1, 'e.g. 100LL'],
+  ['fuelLitres', 'Usable fuel (litres)', 'number', 1, ''],
+  ['cruiseKt', 'Cruise (knots)', 'number', 1, ''],
+  ['emptyKg', 'Empty weight (kg)', 'number', 1, ''],
+  ['mtowKg', 'Max take-off weight (kg)', 'number', 2, ''],
+  ['insuranceExpiry', 'Insurance expires', 'date', 2, ''],
+  ['arcExpiry', 'Airworthiness review (ARC) expires', 'date', 2, ''],
+  ['notes', 'Notes', 'text', 4, 'Anything else worth knowing'],
+];
+const dmy = (iso) => (iso ? iso.split('-').reverse().join('/') : '–');
+const hrs = (t10) => (t10 / 10).toFixed(1);
+
+function planeDialog(p) {
+  const d = p?.details ?? {};
+  const f = form([
+    { key: 'registration', label: 'Registration', value: p?.registration ?? '', span: 2 },
+    { key: 'description', label: 'Type / description', value: p?.description ?? '', span: 2, placeholder: 'e.g. Piper PA-28' },
+    { key: 'rate', label: 'Hourly rate (£ per tacho hour)', type: 'number', step: '0.01', min: '0', value: p ? pounds(p.ratePence) : '', span: 2 },
+    { key: 'landing', label: 'Landing fee (£)', type: 'number', step: '0.01', min: '0', value: p ? pounds(p.landingPence) : '', span: 2 },
+    { key: 'home', label: 'Home airfield (ICAO)', value: p?.home ?? '', span: 2 },
+    { key: 'active', label: 'Active (can be booked and flown)', type: 'checkbox', value: p ? p.active : true, span: 2 },
+    { key: 'isDefault', label: 'Default aircraft (everyone sees it first)', type: 'checkbox', value: p?.isDefault ?? false, span: 4, hint: 'Only one aircraft can be the default. Ticking this clears it on the others.' },
+    { key: 'interval', label: 'Service every (tacho hours)', type: 'number', step: '0.1', min: '1', value: hrs(p?.serviceIntervalT10 ?? 500), span: 2 },
+  ]);
+  const det = form(DETAILS.map(([key, label, type, span, placeholder]) => ({ key, label, type, span, placeholder, value: d[key] ?? '', ...(type === 'number' ? { step: 'any', min: '0' } : {}) })));
+  const hint = h('p', { class: 'note' }, 'Rates apply to flights logged from now on. Each flight keeps the rates it was logged with.');
+  modal({
+    title: p ? 'Edit ' + p.registration : 'Add aircraft', wide: true,
+    body: h('div', 'stack', h('div', 'dlg-2', h('div', null, h('h3', { class: 'sub first' }, 'Aircraft'), f.el), h('div', null, h('h3', { class: 'sub first' }, 'Details'), det.el)), hint),
+    actions: [cancelAction, {
+      label: 'Save', kind: 'primary',
+      onClick: async () => {
+        const v = f.values();
+        const body = { registration: v.registration, description: v.description, ratePence: Math.round(Number(v.rate) * 100), landingPence: Math.round(Number(v.landing) * 100), home: v.home, active: v.active, isDefault: v.isDefault, serviceIntervalT10: Math.round(Number(v.interval) * 10), details: det.values() };
+        if (v.rate === '' || v.landing === '') throw new Error('Enter the hourly rate and landing fee.');
+        const res = p ? await api('/api/admin/planes/' + p.id, 'PUT', body) : await api('/api/admin/planes', 'POST', body);
+        selectedPlane = res.plane.id;
+        await done('Aircraft saved.');
+      },
+    }],
+  });
+}
+
+function serviceDialog(p, tachoNow, s = null) {
+  const f = form([
+    { key: 'doneOn', label: 'Service date', type: 'date', value: s?.doneOn ?? new Date().toISOString().slice(0, 10), span: 2 },
+    { key: 'tacho', label: 'Tacho at service', type: 'number', step: '0.1', min: '0', value: s ? hrs(s.tachoT10) : tachoNow != null ? hrs(tachoNow) : '', span: 2 },
+    { key: 'notes', label: 'Notes', value: s?.notes ?? '', span: 4, placeholder: 'e.g. Oil and filter change, done by …' },
+  ]);
+  modal({
+    title: (s ? 'Edit service for ' : 'Record service for ') + p.registration,
+    body: h('div', 'stack', f.el, h('p', { class: 'note' }, `The next service becomes due ${hrs(p.serviceIntervalT10)} hours after this tacho reading.`)),
+    actions: [cancelAction, {
+      label: 'Save', kind: 'primary',
+      onClick: async () => {
+        const v = f.values();
+        if (v.tacho === '') throw new Error('Enter the tacho reading at the service.');
+        const body = { doneOn: v.doneOn, tachoT10: Math.round(Number(v.tacho) * 10), notes: v.notes };
+        await (s ? api('/api/admin/services/' + s.id, 'PUT', body) : api('/api/admin/planes/' + p.id + '/services', 'POST', body));
+        await done(s ? 'Service updated.' : 'Service recorded.');
+      },
+    }],
+  });
+  if (s) { f.inputs.notes.focus(); f.inputs.notes.setSelectionRange(f.inputs.notes.value.length, f.inputs.notes.value.length); } // editing: start in the notes
+}
+
+function maintenanceDialog(planeId, m) {
+  const f = form([
+    { key: 'title', label: 'What is due', value: m?.title ?? '', span: 4, placeholder: 'e.g. Annual inspection, 50 hour check' },
+    { key: 'dueDate', label: 'Due date', type: 'date', value: m?.dueDate ?? '', span: 2 },
+    { key: 'dueTacho', label: 'Due at tacho', type: 'number', step: '0.1', min: '0', value: m?.dueTachoT10 != null ? (m.dueTachoT10 / 10).toFixed(1) : '', span: 2 },
+    { key: 'notes', label: 'Notes', type: 'textarea', value: m?.notes ?? '' },
+    ...(m ? [{ key: 'done', label: 'Completed', type: 'checkbox', value: !!m.doneAt, span: 4 }] : []),
+  ]);
+  modal({
+    title: m ? 'Edit maintenance' : 'Add maintenance', body: f.el,
+    actions: [cancelAction, {
+      label: 'Save', kind: 'primary',
+      onClick: async () => {
+        const v = f.values();
+        const body = { title: v.title, dueDate: v.dueDate, dueTachoT10: v.dueTacho === '' ? null : Math.round(Number(v.dueTacho) * 10), notes: v.notes, done: v.done };
+        await (m ? api('/api/admin/maintenance/' + m.id, 'PUT', body) : api('/api/admin/planes/' + planeId + '/maintenance', 'POST', body));
+        await done('Saved.');
+      },
+    }],
+  });
+}
+
+function blockDialog(planeId) {
+  const f = form([
+    { key: 'start', label: 'Unavailable from', type: 'datetime', minuteStep: 15, span: 2 },
+    { key: 'end', label: 'Until', type: 'datetime', minuteStep: 15, span: 2 },
+    { key: 'reason', label: 'Reason', span: 4, placeholder: 'e.g. Annual, away for repair' },
+  ]);
+  modal({
+    title: 'Mark aircraft unavailable', body: h('div', 'stack', f.el, h('p', { class: 'note' }, 'Nobody can book across this period. Bookings already made are kept; you will be told how many overlap.')),
+    actions: [cancelAction, {
+      label: 'Save', kind: 'primary',
+      onClick: async () => {
+        const res = await api('/api/admin/planes/' + planeId + '/blocks', 'POST', f.values());
+        toast(res.affectedBookings ? `Saved. ${res.affectedBookings} existing booking(s) overlap this period; check the calendar.` : 'Saved.', !!res.affectedBookings);
+        await app.rerender();
+      },
+    }],
+  });
+}
+
+async function aircraft(box) {
+  const planes = S.planes;
+  if (!planes.some((p) => p.id === selectedPlane)) selectedPlane = defaultPlaneId() || planes[0]?.id || '';
+  const p = planes.find((x) => x.id === selectedPlane);
+  const sel = h('select', { class: 'compact', 'aria-label': 'Aircraft', onchange: (e) => { selectedPlane = e.target.value; app.rerender(); } },
+    planes.map((x) => h('option', { value: x.id }, x.registration + (x.active ? '' : ' (inactive)'))));
+  sel.value = selectedPlane;
+  box.append(h('div', 'bar', sel, saveBtn('Add aircraft', () => planeDialog(null))));
+  if (!p) { box.append(h('p', { class: 'muted' }, 'No aircraft yet.')); return; }
+
+  const tachoNow = (() => { const l = sortFlights(S.flights.filter((f) => f.planeId === p.id && f.tachoEnd != null)); return l.length ? l[l.length - 1].tachoEnd : null; })();
+  const { blocks: upcoming } = await api(`/api/admin/planes/${p.id}/blocks`);
+
+  box.append(h('section', 'panel',
+    h('div', 'bar', h('h2', { class: 'grow' }, p.registration + (p.description ? ' – ' + p.description : '')),
+      btn('Edit', () => planeDialog(p)),
+      btn('Delete', () => confirmDialog('Delete ' + p.registration + '?', 'Only possible while it has no flights or bookings. Otherwise mark it inactive.', 'Delete', async () => { await api('/api/admin/planes/' + p.id, 'DELETE'); selectedPlane = ''; await done('Aircraft deleted.'); }), 'danger')),
+    h('p', null, `${fmtMoney(p.ratePence)} per tacho hour · ${fmtMoney(p.landingPence)} landing fee · home ${p.home} · `, h('span', { class: 'pill ' + (p.active ? 'ok' : 'muted') }, p.active ? 'Active' : 'Inactive'), p.isDefault && h('span', { class: 'pill ok', style: 'margin-left:6px' }, 'Default'),
+      tachoNow != null ? ` · tacho now ${(tachoNow / 10).toFixed(1)}` : '')));
+
+  box.append(h('section', 'panel',
+    h('div', 'bar', h('h2', { class: 'grow' }, 'Aircraft details'), btn('Edit', () => planeDialog(p))),
+    h('dl', 'facts', DETAILS.flatMap(([key, label, type]) => {
+      const v = p.details?.[key];
+      return v ? [h('dt', null, label), h('dd', null, type === 'date' ? dmy(v) : v)] : [];
+    })),
+    !Object.keys(p.details ?? {}).length && h('p', { class: 'note' }, 'Nothing recorded yet. Use Edit to add the serial number, engine, weights and when the insurance and ARC expire.')));
+
+  // The service record. Recording a service restarts the count to the next one.
+  const hist = S.services.filter((s) => s.planeId === p.id).sort((a, b) => b.tachoT10 - a.tachoT10 || b.doneOn.localeCompare(a.doneOn));
+  const last = hist[0];
+  const dueAt = last ? last.tachoT10 + p.serviceIntervalT10 : null;
+  const left = dueAt != null && tachoNow != null ? dueAt - tachoNow : null;
+  let st = ['No service recorded', 'warn'];
+  if (last) st = left == null ? ['Recorded', 'muted'] : left < 0 ? ['Overdue', 'bad'] : left <= 50 ? ['Due soon', 'warn'] : ['OK', 'ok'];
+  box.append(h('section', 'panel',
+    h('div', 'bar', h('h2', { class: 'grow' }, `${hrs(p.serviceIntervalT10)}-hour service`), saveBtn(last ? 'Record service (reset)' : 'Record service', () => serviceDialog(p, tachoNow))),
+    h('p', { class: 'svc' }, h('span', { class: 'pill ' + st[1] }, st[0]),
+      last ? `Last done at tacho ${hrs(last.tachoT10)} on ${dmy(last.doneOn)}. Next due at ${hrs(dueAt)}` + (left != null ? (left < 0 ? `, ${hrs(-left)} h over.` : `, ${hrs(left)} h to go.`) : '.') : 'Record the last service to start the count.'),
+    hist.length > 0 && table(['Done', 'At tacho', 'Notes', ''], hist.map((s) => row(dmy(s.doneOn), hrs(s.tachoT10), s.notes || '–',
+      act(btn('Edit', () => serviceDialog(p, tachoNow, s)), btn('Delete', () => confirmDialog('Delete this service record?', `${dmy(s.doneOn)} at ${hrs(s.tachoT10)}. The previous record becomes the latest again.`, 'Delete', async () => { await api('/api/admin/services/' + s.id, 'DELETE'); await done('Deleted.'); }), 'danger'))))),
+  ));
+
+  const items = S.maintenance.filter((m) => m.planeId === p.id);
+  const today = new Date().toISOString().slice(0, 10);
+  box.append(h('section', 'panel',
+    h('div', 'bar', h('h2', { class: 'grow' }, 'Maintenance'), saveBtn('Add maintenance', () => maintenanceDialog(p.id, null))),
+    table(['What', 'Due date', 'Due at tacho', 'Status', ''], items.map((m) => {
+      let st = ['Open', 'muted'];
+      if (m.doneAt) st = ['Done', 'ok'];
+      else if ((m.dueDate && m.dueDate < today) || (m.dueTachoT10 != null && tachoNow != null && tachoNow >= m.dueTachoT10)) st = ['Overdue', 'bad'];
+      else if ((m.dueDate && m.dueDate <= new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)) || (m.dueTachoT10 != null && tachoNow != null && m.dueTachoT10 - tachoNow <= 100)) st = ['Due soon', 'warn'];
+      return row(h('td', { class: 'wrapcell' }, m.title, m.notes && h('span', 's', m.notes)), m.dueDate ? m.dueDate.split('-').reverse().join('/') : '–', m.dueTachoT10 != null ? (m.dueTachoT10 / 10).toFixed(1) : '–',
+        h('td', null, h('span', { class: 'pill ' + st[1] }, st[0])),
+        act(btn('Edit', () => maintenanceDialog(p.id, m)), btn('Delete', () => confirmDialog('Delete this item?', m.title, 'Delete', async () => { await api('/api/admin/maintenance/' + m.id, 'DELETE'); await done('Deleted.'); }), 'danger')));
+    }), 'Nothing recorded. Add annual inspections, 50-hour checks and so on.')));
+
+  box.append(h('section', 'panel',
+    h('div', 'bar', h('h2', { class: 'grow' }, 'Unavailable periods'), saveBtn('Add period', () => blockDialog(p.id))),
+    table(['From', 'Until', 'Reason', ''], upcoming.map((b) => row(fmtDateTime(b.start), fmtDateTime(b.end), b.reason || '–',
+      act(btn('Remove', () => confirmDialog('Remove this period?', fmtDateTime(b.start) + ' to ' + fmtDateTime(b.end), 'Remove', async () => { await api('/api/admin/blocks/' + b.id, 'DELETE'); await done('Removed.'); }), 'danger')))),
+    'No upcoming unavailable periods.')));
+}
+
+/* ================= email ================= */
+async function email(box) {
+  const { config, configured } = await api('/api/admin/smtp');
+  const f = form([
+    { key: 'host', label: 'SMTP host', value: config.host, span: 2, placeholder: 'smtp.example.com' },
+    { key: 'port', label: 'Port', type: 'number', value: config.port, span: 1 },
+    { key: 'secure', label: 'Use TLS from the start (port 465)', type: 'checkbox', value: config.secure, span: 1 },
+    { key: 'user', label: 'Username', value: config.user, span: 2, autocomplete: 'off' },
+    { key: 'pass', label: 'Password', type: 'password', value: '', span: 2, autocomplete: 'new-password', placeholder: config.passSet ? 'Saved. Leave blank to keep.' : '' },
+    { key: 'from', label: 'From address', value: config.from, span: 4, placeholder: 'Flight log <log@example.com>' },
+  ]);
+  const msg = h('div', 'err');
+  box.append(h('section', 'panel',
+    h('h2', null, 'Email (SMTP)'),
+    h('p', { class: 'note' }, 'Used to confirm new registrations, tell admins about people waiting for approval, and reset passwords. Port 587 normally uses STARTTLS (leave the box unticked); port 465 uses TLS from the start. The password is stored encrypted and is never shown again.'),
+    h('p', null, h('span', { class: 'pill ' + (configured ? 'ok' : 'warn') }, configured ? 'Email is set up' : 'Not set up. Registration is unavailable until it is.')),
+    f.el, msg,
+    h('div', 'bar',
+      saveBtn('Save', async () => {
+        msg.textContent = '';
+        const v = f.values();
+        try { await api('/api/admin/smtp', 'PUT', { ...v, port: Number(v.port) }); await done('Email settings saved.'); }
+        catch (e) { msg.textContent = e.message; }
+      }),
+      btn('Send a test email to me', async (e) => {
+        msg.textContent = '';
+        e.target.disabled = true;
+        try { const r = await api('/api/admin/smtp/test', 'POST'); toast('Test email sent to ' + r.to + '.'); }
+        catch (err) { msg.textContent = err.message; }
+        finally { e.target.disabled = false; }
+      }))));
+}
+
+/* ================= import / export ================= */
+const KIND_LABEL = { flights: 'Flights export', bookings: 'Bookings export', aircraft: 'Aircraft export', settings: 'Settings export' };
+
+function download(path, v) {
+  const q = new URLSearchParams();
+  if (v.plane) q.set('plane', v.plane);
+  if (v.user) q.set('user', v.user);
+  location.href = path + (q.size ? '?' + q : '');
+}
+
+async function data(box) {
+  const activeUsers = S.users.filter((u) => u.status === 'active');
+  const planeOpts = optionsOf(S.planes, (p) => p.registration);
+  const ex = form([
+    { key: 'plane', label: 'Aircraft', type: 'select', options: [['', 'All aircraft'], ...planeOpts], span: 2 },
+    { key: 'user', label: 'Pilot', type: 'select', options: [['', 'All pilots'], ...optionsOf(S.users, (u) => u.name)], span: 2 },
+  ]);
+  box.append(h('section', 'panel',
+    h('h2', null, 'Export'),
+    h('p', { class: 'note' }, 'Flights: the same columns as the sheet, plus aircraft, pilot, passengers, type, notes and the rates each flight was charged at. It can be imported again. Bookings: every calendar booking and maintenance slot, past and future. Aircraft: each aircraft’s settings, details and latest service. The flights and bookings files use the aircraft and pilot chosen below; the aircraft file uses the aircraft only. Settings: the public address, registration switch, and email server details, never any passwords.'),
+    ex.el,
+    h('div', 'bar',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => download('/api/admin/export.csv', ex.values()) }, 'Download flights CSV'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => download('/api/admin/export-bookings.csv', ex.values()) }, 'Download bookings CSV'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => download('/api/admin/export-aircraft.csv', ex.values()) }, 'Download aircraft CSV'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => download('/api/admin/export-settings.csv', {}) }, 'Download settings CSV'))));
+
+  const im = form([
+    { key: 'plane', label: 'Aircraft', type: 'select', options: planeOpts, value: defaultPlaneId() || S.planes[0]?.id || '', span: 2 },
+    { key: 'user', label: 'Pilot', type: 'select', options: optionsOf(activeUsers, (u) => u.name), value: S.me.id, span: 2 },
+  ]);
+  const file = h('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file' });
+  const result = h('div', 'stack');
+  const run = async (commit) => {
+    result.replaceChildren();
+    const f = file.files?.[0];
+    if (!f) { result.append(h('div', 'err', 'Choose a CSV file first.')); return; }
+    const v = im.values();
+    try {
+      const r = await api('/api/admin/import', 'POST', { csv: await f.text(), planeId: v.plane, userId: v.user, commit });
+      const noun = (n) => (n === 1 && r.noun.endsWith('s') ? r.noun.slice(0, -1) : r.noun);
+      const parts = [];
+      if (r.toAdd) parts.push(`${r.toAdd} ${noun(r.toAdd)} ${r.committed ? 'added' : 'would be added'}`);
+      if (r.toUpdate) parts.push(`${r.toUpdate} ${r.committed ? 'updated' : 'would be updated'}`);
+      if (r.duplicates) parts.push(`${r.duplicates} already ${r.kind === 'aircraft' || r.kind === 'settings' ? 'up to date' : 'exist'}`);
+      if (r.errors.length) parts.push(`${r.errors.length} row${r.errors.length === 1 ? ' has' : 's have'} errors`);
+      const STATUS = { add: ['New', 'ok'], update: ['Update', 'warn'], exists: ['Already there', 'muted'], error: ['Error', 'bad'] };
+      result.append(...[
+        h('div', { class: 'banner info' }, h('b', null, KIND_LABEL[r.kind] + ': '), parts.join(', ') || 'nothing to import', '.'),
+        r.items.length ? h('div', 'scroll', h('table', null,
+          h('thead', null, h('tr', null, ['Line', 'Record', 'What happens', 'Detail'].map((x) => h('th', null, x)))),
+          h('tbody', null, r.items.map((it) => h('tr', { class: 'imp-' + it.status },
+            h('td', null, String(it.line)),
+            h('td', { class: 'wrapcell' }, it.title),
+            h('td', null, h('span', { class: 'pill ' + STATUS[it.status][1] }, STATUS[it.status][0])),
+            h('td', { class: 'wrapcell' }, it.detail)))))) : null,
+        r.truncated ? h('p', { class: 'note' }, 'Only the first 500 records are listed. All of them are imported.') : null,
+        !r.committed && (r.toAdd || r.toUpdate) && !r.errors.length ? saveBtn(`Import ${[r.toAdd && `${r.toAdd} ${noun(r.toAdd)}`, r.toUpdate && `update ${r.toUpdate}`].filter(Boolean).join(' and ')}`, () => run(true)) : null,
+      ].filter(Boolean));
+      if (r.committed) { toast('Imported.'); await app.rerender(); }
+    } catch (e) { result.append(h('div', { class: 'banner bad' }, e.message, e.data?.errors?.slice(0, 20).map((x) => h('div', null, `Line ${x.line}: ${x.error}`)))); }
+  };
+  box.append(h('section', 'panel',
+    h('h2', null, 'Import'),
+    h('p', { class: 'note' }, 'The file is read to see which export it is: flights, bookings, aircraft or settings (the sheet’s CSV and the seed format count as flights). Flights and bookings use the aircraft and pilot named in the file; the boxes below are only used when the file does not name them. Anything that already exists is skipped, and aircraft already in the app are updated. You see a preview first.'),
+    im.el, h('div', 'field', h('label', null, 'CSV file'), file),
+    h('div', 'bar', h('button', { class: 'btn', type: 'button', onclick: () => run(false) }, 'Preview')),
+    result));
+}
+
+/* ================= backup ================= */
+async function backup(box) {
+  const { backups, keep } = await api('/api/admin/backups');
+  const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  /** Confirm dialog: shows what is in the backup and asks for RESTORE to be typed. `source` is {name} or {token}. */
+  const restoreDialog = (label, info, source) => {
+    const typed = h('input', { type: 'text', autocomplete: 'off', placeholder: 'RESTORE', 'aria-label': 'Type RESTORE to confirm' });
+    const go = { label: 'Restore', kind: 'danger', onClick: async (m) => {
+      if (typed.value.trim() !== 'RESTORE') { m.error('Type RESTORE to confirm.'); return false; }
+      const r = await api('/api/admin/backups/restore', 'POST', { ...source, confirm: 'RESTORE' });
+      toast(`Restored. The data from before is saved as ${r.safety}.`);
+      location.reload();
+    } };
+    modal({
+      title: 'Restore this backup?',
+      body: h('div', null,
+        h('p', null, h('b', { class: 'mono' }, label)),
+        h('p', null, plural(info.flights, 'flight') + (info.lastFlight ? ` (latest ${fmtDate(info.lastFlight)})` : '') + ' · ' + plural(info.bookings, 'booking') + ' · ' + plural(info.users, 'user') + ' · ' + plural(info.planes, 'aircraft')),
+        h('p', null, 'This replaces everything now in the app (flights, bookings, users, aircraft and settings) with what is in the backup. A backup of the current data is made first, so you can undo this by restoring that one.'),
+        h('p', { class: 'note' }, 'The sign-in key is kept, so people stay signed in unless their account is not in the backup. If the backup came from a different install, the email (SMTP) password may need entering again.'),
+        h('div', { class: 'field', style: 'margin-top:12px' }, h('label', null, 'Type RESTORE to confirm'), typed)),
+      actions: [cancelAction, go],
+    });
+  };
+
+  const restoreFrom = async (b, btn) => {
+    btn.disabled = true;
+    try {
+      const { info } = await api('/api/admin/backups/' + encodeURIComponent(b.name) + '/info');
+      restoreDialog(b.name, info, { name: b.name });
+    } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+  };
+
+  const file = h('input', { type: 'file', accept: '.db,application/octet-stream', 'aria-label': 'Backup file to restore' });
+  const upload = async (e) => {
+    const f = file.files[0];
+    if (!f) { toast('Choose a backup file first.', true); return; }
+    e.target.disabled = true;
+    try {
+      const { token, info } = await api('/api/admin/backups/upload', 'POST', f);
+      restoreDialog(f.name, info, { token });
+    } catch (err) { toast(err.message, true); } finally { e.target.disabled = false; }
+  };
+
+  box.append(h('section', 'panel',
+    h('div', 'bar', h('h2', { class: 'grow' }, 'Database backups'),
+      saveBtn('Back up now', async (e) => {
+        e.target.disabled = true;
+        try { await api('/api/admin/backups', 'POST'); await done('Backup created.'); } catch (err) { toast(err.message, true); } finally { e.target.disabled = false; }
+      })),
+    h('p', { class: 'note' }, `Backups run automatically every day and the newest ${keep} are kept. Each file is a complete copy of the database, including users, bookings and settings.`),
+    table(['File', 'Created', 'Size', ''], backups.map((b) => row(h('td', { class: 'mono' }, b.name), fmtDateTime(b.modified.slice(0, 16)), size(b.size),
+      act(h('a', { class: 'btn small', href: '/api/admin/backups/' + encodeURIComponent(b.name) }, 'Download'),
+        h('button', { class: 'btn small', type: 'button', onclick: (e) => restoreFrom(b, e.target) }, 'Restore')))), 'No backups yet.')),
+  h('section', 'panel',
+    h('h2', null, 'Restore from a file'),
+    h('p', { class: 'note' }, 'Choose a backup you downloaded earlier (a flightlogger-….db file), for example to move the app to a new server. You see what is in it before anything changes.'),
+    h('div', 'field', h('label', null, 'Backup file'), file),
+    h('div', 'bar', h('button', { class: 'btn', type: 'button', onclick: upload }, 'Check file'))));
+}
+
+/* ================= general ================= */
+async function general(box) {
+  const g = await api('/api/admin/general');
+  const f = form([
+    { key: 'baseUrl', label: 'Public address of this app', value: g.baseUrl, span: 4, placeholder: g.detectedBaseUrl, hint: 'Used for links in emails, e.g. https://flights.example.com. Blank uses the address you are browsing from now.' },
+    { key: 'allowRegistration', label: 'Allow people to register (needs email set up)', type: 'checkbox', value: g.allowRegistration, span: 4 },
+  ]);
+  const msg = h('div', 'err');
+  box.append(h('section', 'panel', h('h2', null, 'General'), f.el, msg,
+    h('div', 'bar', saveBtn('Save', async () => {
+      msg.textContent = '';
+      try { await api('/api/admin/general', 'PUT', f.values()); await done('Saved.'); } catch (e) { msg.textContent = e.message; }
+    }))));
+}
+
+const sections = { users, aircraft, email, data, backup, general };

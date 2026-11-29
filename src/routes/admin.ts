@@ -1,0 +1,319 @@
+import type { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { hashPassword, passwordProblem } from '../auth.ts';
+import { Store } from '../db.ts';
+import { runBackup } from '../backup.ts';
+import { exportBookingsCsv, exportCsv, exportPlanesCsv, exportSettingsCsv } from '../csv.ts';
+import { HttpError, baseUrl, publicUser, requireAdmin, type Ctx, type Env } from '../ctx.ts';
+import { ImportBlocked, currentSettings, runImport } from '../importAll.ts';
+import { MailError } from '../mail.ts';
+import {
+  ValidationError, parseEmail, parseMaintenance, parseName, parsePlane, parseRange, parseService,
+} from '../validate.ts';
+
+/** Everything under /api/admin. Every route here requires an administrator. */
+export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
+  const { store, mailer } = ctx;
+  app.use('/api/admin/*', requireAdmin);
+
+  /* ---------- users ---------- */
+  app.get('/api/admin/users', (c) =>
+    c.json({ users: store.listUsers().map((u) => ({ ...publicUser(u), inUse: store.userInUse(u.id) })) }));
+
+  app.post('/api/admin/users', async (c) => {
+    const body = await c.req.json();
+    const email = parseEmail(body.email), name = parseName(body.name);
+    const problem = passwordProblem(body.password);
+    if (problem) throw new ValidationError(problem);
+    if (store.getUserByEmail(email)) return c.json({ error: 'That email address already has an account.' }, 409);
+    const u = store.insertUser({ email, name, passwordHash: hashPassword(body.password), role: body.role === 'admin' ? 'admin' : 'user', status: 'active', instructor: !!body.instructor });
+    return c.json({ user: publicUser(u) }, 201);
+  });
+
+  app.put('/api/admin/users/:id', async (c) => {
+    const me = c.get('user');
+    const u = store.getUser(c.req.param('id'));
+    if (!u) return c.json({ error: 'User not found.' }, 404);
+    const body = await c.req.json();
+    const patch: Parameters<typeof store.updateUser>[1] = {};
+    if (body.name !== undefined) patch.name = parseName(body.name);
+    if (body.email !== undefined) {
+      const email = parseEmail(body.email);
+      const other = store.getUserByEmail(email);
+      if (other && other.id !== u.id) return c.json({ error: 'That email address already has an account.' }, 409);
+      patch.email = email;
+    }
+    if (body.role !== undefined) {
+      if (body.role !== 'admin' && body.role !== 'user') throw new ValidationError('Role must be admin or user.');
+      patch.role = body.role;
+    }
+    if (body.instructor !== undefined) patch.instructor = !!body.instructor;
+    if (body.status !== undefined) {
+      if (!['active', 'disabled'].includes(body.status)) throw new ValidationError('Status must be active or disabled.');
+      patch.status = body.status;
+      if (body.status === 'disabled') patch.bumpSession = true;
+    }
+    if (body.password) {
+      const problem = passwordProblem(body.password);
+      if (problem) throw new ValidationError(problem);
+      patch.passwordHash = hashPassword(body.password);
+      patch.bumpSession = true;
+    }
+    const losingAdmin = u.role === 'admin' && u.status === 'active' && ((patch.role && patch.role !== 'admin') || (patch.status && patch.status !== 'active'));
+    if (losingAdmin && u.id === me.id) return c.json({ error: 'You cannot remove your own admin access or disable yourself.' }, 400);
+    if (losingAdmin && store.countActiveAdmins() <= 1) return c.json({ error: 'There must be at least one active administrator.' }, 400);
+    const approving = u.status === 'pending_approval' && patch.status === 'active';
+    store.updateUser(u.id, patch);
+    if (approving && mailer.configured()) {
+      void mailer.send(u.email, 'Your access has been approved',
+        `Hello ${u.name},\n\nAn administrator has approved your account. You can sign in now:\n\n${baseUrl(ctx, c)}/login`).catch(() => {});
+    }
+    return c.json({ user: publicUser(store.getUser(u.id)!) });
+  });
+
+  app.delete('/api/admin/users/:id', (c) => {
+    const me = c.get('user');
+    const u = store.getUser(c.req.param('id'));
+    if (!u) return c.json({ error: 'User not found.' }, 404);
+    if (u.id === me.id) return c.json({ error: 'You cannot delete yourself.' }, 400);
+    if (store.userInUse(u.id)) return c.json({ error: 'This user has flights or bookings. Disable the account instead.' }, 409);
+    if (u.role === 'admin' && u.status === 'active' && store.countActiveAdmins() <= 1) return c.json({ error: 'There must be at least one active administrator.' }, 400);
+    store.deleteUser(u.id);
+    return c.json({ ok: true });
+  });
+
+  /* ---------- aircraft, maintenance, unavailable periods ---------- */
+  app.post('/api/admin/planes', async (c) => {
+    const p = parsePlane(await c.req.json());
+    if (store.listPlanes().some((x) => x.registration.toLowerCase() === p.registration.toLowerCase())) return c.json({ error: 'That registration already exists.' }, 409);
+    const plane = store.insertPlane(p);
+    if (p.isDefault) store.setDefaultPlane(plane.id);
+    return c.json({ plane: store.getPlane(plane.id) }, 201);
+  });
+
+  app.put('/api/admin/planes/:id', async (c) => {
+    const old = store.getPlane(c.req.param('id'));
+    if (!old) return c.json({ error: 'Aircraft not found.' }, 404);
+    const p = parsePlane(await c.req.json());
+    if (store.listPlanes().some((x) => x.id !== old.id && x.registration.toLowerCase() === p.registration.toLowerCase())) return c.json({ error: 'That registration already exists.' }, 409);
+    store.updatePlane({ ...p, id: old.id });
+    // Ticking the box makes this the only default; unticking it (or deactivating the aircraft) clears it.
+    if (p.isDefault) store.setDefaultPlane(old.id);
+    else if (old.isDefault) store.setDefaultPlane(null);
+    return c.json({ plane: store.getPlane(old.id) });
+  });
+
+  app.delete('/api/admin/planes/:id', (c) => {
+    const id = c.req.param('id');
+    if (!store.getPlane(id)) return c.json({ error: 'Aircraft not found.' }, 404);
+    if (store.planeInUse(id)) return c.json({ error: 'This aircraft has flights or bookings, so it cannot be deleted. Mark it inactive instead.' }, 409);
+    store.deletePlane(id);
+    return c.json({ ok: true });
+  });
+
+  /* A service resets the "next due" tacho. Mistakes can be deleted, which restores the previous one. */
+  app.post('/api/admin/planes/:id/services', async (c) => {
+    if (!store.getPlane(c.req.param('id'))) return c.json({ error: 'Aircraft not found.' }, 404);
+    const s = store.insertService({ planeId: c.req.param('id'), ...parseService(await c.req.json()) });
+    return c.json({ service: s }, 201);
+  });
+  app.put('/api/admin/services/:id', async (c) => {
+    const old = store.getService(c.req.param('id'));
+    if (!old) return c.json({ error: 'Service record not found.' }, 404);
+    const s = { ...old, ...parseService(await c.req.json()) };
+    store.updateService(s);
+    return c.json({ service: s });
+  });
+  app.delete('/api/admin/services/:id', (c) => {
+    if (!store.getService(c.req.param('id'))) return c.json({ error: 'Service record not found.' }, 404);
+    store.deleteService(c.req.param('id'));
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/admin/planes/:id/maintenance', async (c) => {
+    if (!store.getPlane(c.req.param('id'))) return c.json({ error: 'Aircraft not found.' }, 404);
+    const m = { id: randomUUID(), planeId: c.req.param('id'), ...parseMaintenance(await c.req.json()), doneAt: null };
+    store.saveMaintenance(m);
+    return c.json({ item: m }, 201);
+  });
+  app.put('/api/admin/maintenance/:id', async (c) => {
+    const old = store.getMaintenance(c.req.param('id'));
+    if (!old) return c.json({ error: 'Maintenance item not found.' }, 404);
+    const body = await c.req.json();
+    const m = { ...old, ...parseMaintenance(body), doneAt: body.done ? (old.doneAt ?? new Date().toISOString()) : null };
+    store.saveMaintenance(m);
+    return c.json({ item: m });
+  });
+  app.delete('/api/admin/maintenance/:id', (c) => { store.deleteMaintenance(c.req.param('id')); return c.json({ ok: true }); });
+
+  app.post('/api/admin/planes/:id/blocks', async (c) => {
+    const planeId = c.req.param('id');
+    if (!store.getPlane(planeId)) return c.json({ error: 'Aircraft not found.' }, 404);
+    const body = await c.req.json();
+    const r = parseRange(body, 'unavailable period');
+    const block = { id: randomUUID(), planeId, ...r, reason: typeof body.reason === 'string' ? body.reason.trim().slice(0, 120) : '' };
+    store.saveBlock(block);
+    // Existing bookings are not cancelled automatically; tell the admin how many are affected.
+    const affected = store.listBookings(r.start, r.end, planeId).length;
+    return c.json({ block, affectedBookings: affected }, 201);
+  });
+  app.get('/api/admin/planes/:id/blocks', (c) =>
+    c.json({ blocks: store.listBlocks(new Date().toISOString().slice(0, 16)).filter((b) => b.planeId === c.req.param('id')) }));
+  app.delete('/api/admin/blocks/:id', (c) => { store.deleteBlock(c.req.param('id')); return c.json({ ok: true }); });
+
+  /* ---------- general and email ---------- */
+  app.get('/api/admin/general', (c) =>
+    c.json({ baseUrl: store.kv('base_url') ?? '', allowRegistration: store.kv('allow_registration') !== '0', detectedBaseUrl: new URL(c.req.url).origin }));
+  app.put('/api/admin/general', async (c) => {
+    const body = await c.req.json();
+    const url = typeof body.baseUrl === 'string' ? body.baseUrl.trim().replace(/\/+$/, '') : '';
+    if (url && !/^https?:\/\/[^\s/]+/.test(url)) throw new ValidationError('The base URL must start with http:// or https://.');
+    store.setKv('base_url', url);
+    store.setKv('allow_registration', body.allowRegistration === false ? '0' : '1');
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/admin/smtp', (c) => c.json({ config: mailer.config(), configured: mailer.configured() }));
+  app.put('/api/admin/smtp', async (c) => {
+    const b = await c.req.json();
+    const port = Number(b.port);
+    if (!String(b.host ?? '').trim()) throw new ValidationError('Enter the SMTP host.');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ValidationError('Enter a valid port.');
+    if (!String(b.from ?? '').trim()) throw new ValidationError('Enter the From address, for example "Flight log <log@example.com>".');
+    mailer.save({ host: String(b.host), port, secure: !!b.secure, user: String(b.user ?? ''), from: String(b.from), pass: typeof b.pass === 'string' ? b.pass : '' });
+    return c.json({ config: mailer.config(), configured: mailer.configured() });
+  });
+  app.post('/api/admin/smtp/test', async (c) => {
+    const to = c.get('user').email;
+    try {
+      await mailer.send(to, 'Flight log test email', 'If you can read this, the email settings work.');
+    } catch (e) {
+      if (e instanceof MailError) return c.json({ error: e.message }, 502);
+      throw e;
+    }
+    return c.json({ ok: true, to });
+  });
+
+  /* ---------- import and export ---------- */
+  const names = () => {
+    const planes = new Map(store.listPlanes().map((p) => [p.id, p.registration]));
+    const users = new Map(store.listUsers().map((u) => [u.id, u.name]));
+    return { plane: (id?: string) => planes.get(id ?? '') ?? '', user: (id?: string) => users.get(id ?? '') ?? '' };
+  };
+
+  app.get('/api/admin/export.csv', (c) => {
+    const plane = c.req.query('plane'), user = c.req.query('user');
+    const flights = store.listFlights().filter((f) => (!plane || f.planeId === plane) && (!user || f.userId === user));
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="flights.csv"');
+    return c.body(exportCsv(flights, store.planeRates(plane), names()));
+  });
+
+  app.get('/api/admin/export-bookings.csv', (c) => {
+    const plane = c.req.query('plane'), user = c.req.query('user');
+    const all = store.listBookings('0000-01-01T00:00', '9999-12-31T23:59', plane || undefined)
+      .filter((b) => !user || b.userId === user);
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="bookings.csv"');
+    return c.body(exportBookingsCsv(all, names()));
+  });
+
+  app.get('/api/admin/export-aircraft.csv', (c) => {
+    const plane = c.req.query('plane');
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="aircraft.csv"');
+    return c.body(exportPlanesCsv(store.listPlanes().filter((p) => !plane || p.id === plane), store.listServices()));
+  });
+
+  app.get('/api/admin/export-settings.csv', (c) => {
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="settings.csv"');
+    return c.body(exportSettingsCsv(currentSettings(store)));
+  });
+
+  app.post('/api/admin/import', async (c) => {
+    const body = await c.req.json();
+    if (typeof body.csv !== 'string' || !body.csv.trim()) throw new ValidationError('Choose a CSV file.');
+    if (body.csv.length > 5_000_000) throw new ValidationError('That file is too large.');
+    try {
+      return c.json(runImport(store, body.csv, { planeId: String(body.planeId ?? ''), userId: String(body.userId ?? '') }, body.commit === true));
+    } catch (e) {
+      if (e instanceof ImportBlocked) return c.json({ error: e.message, errors: e.errors }, 400);
+      throw e;
+    }
+  });
+
+  /* ---------- backups ---------- */
+  const backupFiles = () => {
+    if (!existsSync(ctx.backupDir)) return [];
+    return readdirSync(ctx.backupDir).filter((f) => /^flightlogger-[\w-]+\.db$/.test(f)).sort().reverse()
+      .map((name) => { const s = statSync(join(ctx.backupDir, name)); return { name, size: s.size, modified: s.mtime.toISOString() }; });
+  };
+  app.get('/api/admin/backups', (c) => c.json({ backups: backupFiles(), keep: ctx.backupKeep }));
+  app.post('/api/admin/backups', (c) => {
+    runBackup(store, ctx.backupDir, ctx.backupKeep);
+    return c.json({ backups: backupFiles() }, 201);
+  });
+  app.get('/api/admin/backups/:name', (c) => {
+    const name = c.req.param('name');
+    if (!/^flightlogger-[\w-]+\.db$/.test(name) || !backupFiles().some((f) => f.name === name)) return c.json({ error: 'Backup not found.' }, 404);
+    c.header('Content-Type', 'application/octet-stream');
+    c.header('Content-Disposition', `attachment; filename="${name}"`);
+    return c.body(readFileSync(join(ctx.backupDir, name)));
+  });
+
+  /* ---------- restore ---------- */
+  const UPLOAD = /^upload-[0-9a-f-]{36}\.tmp$/;
+  const MAX_UPLOAD = 500 * 1024 * 1024;
+  const clearOldUploads = () => {
+    if (!existsSync(ctx.backupDir)) return;
+    for (const f of readdirSync(ctx.backupDir).filter((n) => UPLOAD.test(n))) {
+      const p = join(ctx.backupDir, f);
+      if (Date.now() - statSync(p).mtimeMs > 3600_000) rmSync(p, { force: true });
+    }
+  };
+  const inspect = (path: string) => {
+    try { return Store.inspectBackup(path); } catch (e) { throw new HttpError(400, (e as Error).message); }
+  };
+  app.get('/api/admin/backups/:name/info', (c) => {
+    const name = c.req.param('name');
+    if (!/^flightlogger-[\w-]+\.db$/.test(name) || !backupFiles().some((f) => f.name === name)) return c.json({ error: 'Backup not found.' }, 404);
+    return c.json({ info: inspect(join(ctx.backupDir, name)) });
+  });
+  // The browser sends the raw file; it is held here (not restored) until the admin confirms.
+  app.post('/api/admin/backups/upload', async (c) => {
+    const data = Buffer.from(await c.req.arrayBuffer());
+    if (!data.length) throw new HttpError(400, 'The file is empty.');
+    if (data.length > MAX_UPLOAD) throw new HttpError(400, 'The file is too large.');
+    mkdirSync(ctx.backupDir, { recursive: true });
+    clearOldUploads();
+    const token = `upload-${randomUUID()}.tmp`;
+    const path = join(ctx.backupDir, token);
+    writeFileSync(path, data);
+    try { return c.json({ token, info: inspect(path) }); } catch (e) { rmSync(path, { force: true }); throw e; }
+  });
+  app.post('/api/admin/backups/restore', async (c) => {
+    const body = await c.req.json();
+    if (body.confirm !== 'RESTORE') throw new HttpError(400, 'Type RESTORE to confirm.');
+    const name = String(body.name ?? ''), token = String(body.token ?? '');
+    let source: string;
+    if (name) {
+      if (!/^flightlogger-[\w-]+\.db$/.test(name) || !backupFiles().some((f) => f.name === name)) return c.json({ error: 'Backup not found.' }, 404);
+      source = join(ctx.backupDir, name);
+    } else if (UPLOAD.test(token) && existsSync(join(ctx.backupDir, token))) source = join(ctx.backupDir, token);
+    else return c.json({ error: 'Choose a backup to restore.' }, 400);
+    inspect(source);
+    // Keep the current data first, so the restore can itself be undone.
+    const safety = runBackup(store, ctx.backupDir, ctx.backupKeep + 1, 'before-restore');
+    try {
+      const info = store.restoreFrom(source);
+      return c.json({ ok: true, info, safety: safety.split('/').pop() });
+    } finally {
+      if (source.endsWith('.tmp')) rmSync(source, { force: true });
+    }
+  });
+}
+
+export { HttpError };

@@ -1,0 +1,232 @@
+import type { Hono } from 'hono';
+import { setCookie } from 'hono/cookie';
+import { randomUUID } from 'node:crypto';
+import { hashPassword, passwordProblem, verifyPassword } from '../auth.ts';
+import { HttpError, publicFlight, publicUser, type Ctx, type Env } from '../ctx.ts';
+import type { Flight } from '../calc.ts';
+import { ValidationError, parseBooking, parseFlight, parseName } from '../validate.ts';
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function monthBounds(month: string): { from: string; to: string } {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  return { from: `${month}-01T00:00`, to: `${next}-01T00:00` };
+}
+
+/** State the signed-in user may see, account endpoints, flights and bookings. */
+export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
+  const { store } = ctx;
+
+  app.get('/api/me', (c) => c.json({ user: publicUser(c.get('user')) }));
+
+  app.put('/api/me', async (c) => {
+    const u = c.get('user');
+    const body = await c.req.json();
+    store.updateUser(u.id, { name: parseName(body.name) });
+    return c.json({ user: publicUser(store.getUser(u.id)!) });
+  });
+
+  app.post('/api/me/password', async (c) => {
+    const u = c.get('user');
+    const body = await c.req.json();
+    if (typeof body.current !== 'string' || !verifyPassword(body.current, u.passwordHash)) return c.json({ error: 'Your current password is wrong.' }, 400);
+    const problem = passwordProblem(body.password);
+    if (problem) throw new ValidationError(problem);
+    store.updateUser(u.id, { passwordHash: hashPassword(body.password), bumpSession: true });
+    // Changing the password signs out other devices; keep this one signed in.
+    setCookie(c, 'fl_session', ctx.sessions.issue(store.getUser(u.id)!), { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 30 * 86400, secure: ctx.secureCookie });
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/state', (c) => {
+    const me = c.get('user');
+    const admin = me.role === 'admin';
+    // Tacho reading at which each aircraft's next service falls due (null until a service is recorded). Not a cost, so everyone gets it.
+    const services = store.listServices();
+    const dueAt = (p: { id: string; serviceIntervalT10: number }) => {
+      const last = Math.max(-1, ...services.filter((s) => s.planeId === p.id).map((s) => s.tachoT10));
+      return last < 0 ? null : last + p.serviceIntervalT10;
+    };
+    const planes = store.listPlanes()
+      .filter((p) => admin || p.active)
+      .map((p) => ({ ...p, serviceDueT10: dueAt(p) }))
+      // Rates are costs: standard users do not get them.
+      .map((p) => (admin ? p : { id: p.id, registration: p.registration, description: p.description, home: p.home, active: p.active, isDefault: p.isDefault, serviceDueT10: p.serviceDueT10 }));
+    const allUsers = store.listUsers();
+    const users = allUsers
+      .filter((u) => u.status === 'active' || u.status === 'disabled')
+      .map((u) => (admin ? { id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, instructor: u.instructor } : { id: u.id, name: u.name, status: u.status, instructor: u.instructor }));
+    const flights = store.listFlights();
+    return c.json({
+      me: publicUser(me),
+      planes,
+      users,
+      flights: admin ? flights : flights.map(publicFlight),
+      maintenance: store.listMaintenance(),
+      services: admin ? services : [],
+      pendingApprovals: admin ? allUsers.filter((u) => u.status === 'pending_approval').length : 0,
+    });
+  });
+
+  /* ---------- flights ---------- */
+  const activePlane = (id: string | undefined) => {
+    const p = id ? store.getPlane(id) : null;
+    if (!p || !p.active) throw new ValidationError('Choose an active aircraft.');
+    return p;
+  };
+
+  app.post('/api/flights', async (c) => {
+    const me = c.get('user');
+    const admin = me.role === 'admin';
+    const f = parseFlight(await c.req.json());
+    const plane = activePlane(f.planeId);
+    f.planeId = plane.id;
+    if (admin && f.userId) {
+      const pilot = store.getUser(f.userId);
+      if (!pilot || pilot.status !== 'active') throw new ValidationError('Choose an active pilot.');
+    } else f.userId = me.id;
+    if (!admin) {
+      // Standard users log the flight itself; the money side is set from the aircraft and handled by an admin.
+      f.landings = f.to === plane.home ? 1 : 0;
+      f.kind = 'flight'; f.notes = '';
+      f.paidOn = ''; f.paidPence = null;
+      delete f.ratePence; delete f.landingPence;
+    }
+    store.insertFlight(f);
+    const saved = store.getFlight(f.id)!;
+    return c.json({ flight: admin ? saved : publicFlight(saved) }, 201);
+  });
+
+  app.put('/api/flights/:id', async (c) => {
+    const me = c.get('user');
+    const admin = me.role === 'admin';
+    const id = c.req.param('id');
+    const old = store.getFlight(id);
+    if (!old) return c.json({ error: 'Flight not found.' }, 404);
+    if (!admin && old.userId !== me.id) return c.json({ error: 'You can only change your own flights.' }, 403);
+    const f = parseFlight(await c.req.json(), id, old);
+    if (admin) {
+      if (f.planeId && f.planeId !== old.planeId) activePlane(f.planeId);
+      if (f.userId && f.userId !== old.userId) {
+        const pilot = store.getUser(f.userId);
+        if (!pilot || pilot.status !== 'active') throw new ValidationError('Choose an active pilot.');
+      }
+    } else {
+      // Not theirs to change: aircraft, pilot, rates, payments. The landing count follows the destination.
+      const plane = store.getPlane(old.planeId ?? '');
+      f.planeId = old.planeId; f.userId = old.userId;
+      f.ratePence = old.ratePence; f.landingPence = old.landingPence;
+      f.paidOn = old.paidOn; f.paidPence = old.paidPence;
+      f.kind = old.kind; f.notes = old.notes;
+      f.landings = f.to !== old.to && plane ? (f.to === plane.home ? 1 : 0) : old.landings;
+    }
+    store.updateFlight(f);
+    const saved = store.getFlight(id)!;
+    return c.json({ flight: admin ? saved : publicFlight(saved) });
+  });
+
+  app.delete('/api/flights/:id', (c) => {
+    const me = c.get('user');
+    const id = c.req.param('id');
+    const f = store.getFlight(id);
+    if (!f) return c.json({ error: 'Flight not found.' }, 404);
+    if (me.role !== 'admin' && f.userId !== me.id) return c.json({ error: 'You can only delete your own flights.' }, 403);
+    store.softDelete(id);
+    return c.json({ ok: true });
+  });
+
+  /* ---------- bookings ---------- */
+  app.get('/api/bookings', (c) => {
+    const month = c.req.query('month') ?? '';
+    if (!MONTH.test(month)) return c.json({ error: 'month must be YYYY-MM.' }, 400);
+    const { from, to } = monthBounds(month);
+    const planeId = c.req.query('plane') || undefined;
+    return c.json({
+      bookings: store.listBookings(from, to, planeId),
+      blocks: store.listBlocks(from).filter((b) => b.start < to && (!planeId || b.planeId === planeId)),
+    });
+  });
+
+  const checkBooking = (planeId: string, start: string, end: string, ignoreId?: string) => {
+    const plane = store.getPlane(planeId);
+    if (!plane || !plane.active) throw new ValidationError('Choose an active aircraft.');
+    const block = store.blockConflict(planeId, start, end);
+    if (block) throw new HttpError(409, `${plane.registration} is unavailable then${block.reason ? ` (${block.reason})` : ''}.`);
+    const clash = store.bookingConflict(planeId, start, end, ignoreId);
+    if (clash) {
+      const who = store.getUser(clash.userId)?.name ?? 'someone';
+      throw new HttpError(409, `${plane.registration} is already booked by ${who} from ${clash.start.replace('T', ' ')} to ${clash.end.replace('T', ' ')}.`);
+    }
+  };
+
+  const bookingOwner = (me: { id: string; role: string }, wanted: string) => {
+    if (me.role !== 'admin' || !wanted) return me.id;
+    const u = store.getUser(wanted);
+    if (!u || u.status !== 'active') throw new ValidationError('Choose an active pilot.');
+    return u.id;
+  };
+
+  // Days before today are history: bookings there can be viewed but not made, moved or cancelled.
+  const todayStart = () => {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return (ctx.today?.() ?? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`) + 'T00:00';
+  };
+  const PAST = 'Bookings in the past can only be viewed.';
+  /** The named instructor must be an active instructor who is free then; the pilot must be free too. Returns the id to store. */
+  const checkPeople = (kind: string, pilotId: string, instructorId: string, start: string, end: string, ignoreId?: string): string | null => {
+    if (kind === 'maintenance') return null; // a maintenance slot has no pilot or instructor
+    const busy = (id: string) => {
+      const clash = store.instructorConflict(id, start, end, ignoreId);
+      if (clash) throw new HttpError(409, `${store.getUser(id)?.name ?? 'Someone'} is already booked from ${clash.start.replace('T', ' ')} to ${clash.end.replace('T', ' ')}.`);
+    };
+    busy(pilotId);
+    if (!instructorId) return null;
+    const ins = store.getUser(instructorId);
+    if (!ins || ins.status !== 'active' || !ins.instructor) throw new ValidationError('Choose an instructor from the list.');
+    if (ins.id === pilotId) throw new ValidationError('The instructor cannot be the pilot.');
+    busy(ins.id);
+    return ins.id;
+  };
+
+  app.post('/api/bookings', async (c) => {
+    const me = c.get('user');
+    const b = parseBooking(await c.req.json());
+    if (b.start < todayStart()) throw new ValidationError('A booking cannot start before today.');
+    checkBooking(b.planeId, b.start, b.end);
+    if (me.role !== 'admin') b.kind = 'booking'; // only admins can block the aircraft for maintenance
+    const owner = bookingOwner(me, b.userId);
+    const booking = { id: randomUUID(), ...b, userId: owner, instructorId: checkPeople(b.kind, owner, b.instructorId, b.start, b.end) };
+    store.saveBooking(booking);
+    return c.json({ booking }, 201);
+  });
+
+  app.put('/api/bookings/:id', async (c) => {
+    const me = c.get('user');
+    const old = store.getBooking(c.req.param('id'));
+    if (!old) return c.json({ error: 'Booking not found.' }, 404);
+    if (me.role !== 'admin' && old.userId !== me.id) return c.json({ error: 'You can only change your own bookings.' }, 403);
+    if (old.end <= todayStart()) throw new ValidationError(PAST);
+    const b = parseBooking(await c.req.json());
+    if (b.start !== old.start && b.start < todayStart()) throw new ValidationError('A booking cannot start before today.');
+    checkBooking(b.planeId, b.start, b.end, old.id);
+    if (me.role !== 'admin') b.kind = old.kind;
+    const owner = me.role === 'admin' ? bookingOwner(me, b.userId || old.userId) : old.userId;
+    const booking = { id: old.id, ...b, userId: owner, instructorId: checkPeople(b.kind, owner, b.instructorId, b.start, b.end, old.id) };
+    store.saveBooking(booking);
+    return c.json({ booking });
+  });
+
+  app.delete('/api/bookings/:id', (c) => {
+    const me = c.get('user');
+    const old = store.getBooking(c.req.param('id'));
+    if (!old) return c.json({ error: 'Booking not found.' }, 404);
+    if (me.role !== 'admin' && old.userId !== me.id) return c.json({ error: 'You can only cancel your own bookings.' }, 403);
+    if (old.end <= todayStart()) throw new ValidationError(PAST);
+    store.deleteBooking(old.id);
+    return c.json({ ok: true });
+  });
+}
+
+export type { Flight };

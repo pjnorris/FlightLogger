@@ -1,0 +1,10 @@
+node_modules
+dist
+data/*
+!data/.gitkeep
+.env
+secrets/
+*.db
+backups/
+.claude/settings.local.json
+.DS_Store

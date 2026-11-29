@@ -1,0 +1,105 @@
+import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
+import { devReload } from './devReload.ts';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { join, relative, sep } from 'node:path';
+import { HttpError, type Ctx, type Env } from './ctx.ts';
+import { MailError } from './mail.ts';
+import { ValidationError } from './validate.ts';
+import { authRoutes } from './routes/auth.ts';
+import { dataRoutes } from './routes/data.ts';
+import { adminRoutes } from './routes/admin.ts';
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+};
+
+function walk(dir: string): string[] {
+  return readdirSync(dir).flatMap((f) => {
+    const p = join(dir, f);
+    return statSync(p).isDirectory() ? walk(p) : [p];
+  });
+}
+
+export function createApp(ctx: Ctx): Hono<Env> {
+  const { store, sessions } = ctx;
+  const app = new Hono<Env>();
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Referrer-Policy', 'same-origin');
+    c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'");
+  });
+
+  app.get('/healthz', (c) => {
+    try { store.count(); return c.json({ ok: true }); } catch { return c.json({ ok: false }, 500); }
+  });
+
+  // Development only: live reload of the browser when public/ changes.
+  const inject = ctx.devReload ? devReload(app, ctx.publicDir) : (h: string) => h;
+
+  // Static assets are public (they hold no data). The app shell itself needs a session, below.
+  const files = new Map<string, string>();
+  for (const f of walk(ctx.publicDir)) files.set('/' + relative(ctx.publicDir, f).split(sep).join('/'), f);
+  const calcJs = () => {
+    const built = join(ctx.srcDir, '..', 'dist', 'calc.js');
+    const source = join(ctx.srcDir, 'calc.ts');
+    // Use the build only if it is not older than the source, so a stale dist/ never hides a change in development.
+    const fresh = existsSync(built) && (!existsSync(source) || statSync(built).mtimeMs >= statSync(source).mtimeMs);
+    return fresh ? readFileSync(built, 'utf8') : stripTypeScriptTypes(readFileSync(source, 'utf8'));
+  };
+  app.get('/calc.js', (c) => { c.header('Content-Type', TYPES['.js']!); c.header('Cache-Control', 'no-cache'); return c.body(calcJs()); });
+  app.get('/login', (c) => { c.header('Content-Type', TYPES['.html']!); return c.body(inject(readFileSync(files.get('/login.html')!, 'utf8'))); });
+
+  authRoutes(app, ctx);
+
+  const serveStatic = (path: string, c: any) => {
+    const file = files.get(path);
+    if (!file) return null;
+    const ext = file.slice(file.lastIndexOf('.'));
+    c.header('Content-Type', TYPES[ext] ?? 'application/octet-stream');
+    c.header('Cache-Control', 'no-cache');
+    return c.body(ext === '.html' ? inject(readFileSync(file, 'utf8')) : readFileSync(file));
+  };
+
+  // Everything else needs a signed-in, active user whose session is still current.
+  app.use('*', async (c, next) => {
+    const s = sessions.parse(getCookie(c, 'fl_session'));
+    const u = s ? store.getUser(s.userId) : null;
+    if (u && u.status === 'active' && u.sessionVersion === s!.version) { c.set('user', u); return next(); }
+    const path = c.req.path;
+    if (path.startsWith('/api/')) return c.json({ error: 'Not signed in.' }, 401);
+    if (path !== '/' && path !== '/index.html') { const r = serveStatic(path, c); if (r) return r; }
+    return c.redirect('/login');
+  });
+
+  // Writes must be JSON, which a cross-site form cannot send. Cross-origin DELETE needs a CORS preflight, which is never granted.
+  // The backup upload is the one exception: it sends a raw file as octet-stream, which a cross-site page cannot send either (it needs a preflight).
+  app.use('/api/*', async (c, next) => {
+    const type = c.req.header('content-type') ?? '';
+    const rawUpload = c.req.path === '/api/admin/backups/upload' && type.startsWith('application/octet-stream');
+    if ((c.req.method === 'POST' || c.req.method === 'PUT') && !rawUpload && !type.includes('application/json')) return c.json({ error: 'JSON required.' }, 415);
+    return next();
+  });
+
+  app.onError((e, c) => {
+    if (e instanceof ValidationError) return c.json({ error: e.message }, 400);
+    if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 409);
+    if (e instanceof MailError) return c.json({ error: e.message }, 502);
+    console.error(e);
+    return c.json({ error: 'Something went wrong.' }, 500);
+  });
+
+  dataRoutes(app, ctx);
+  adminRoutes(app, ctx);
+
+  app.get('*', (c) => {
+    const path = c.req.path === '/' ? '/index.html' : c.req.path;
+    return serveStatic(path, c) ?? c.text('Not found', 404);
+  });
+  return app;
+}
