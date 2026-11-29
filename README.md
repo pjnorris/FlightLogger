@@ -23,10 +23,12 @@ Each pilot has their own running balance (brought forward, paid, balance), becau
 ### Accounts and registration
 
 * The first start creates the default global administrator from `ADMIN_EMAIL` and `ADMIN_PASSWORD`. If no password is given one is generated and printed once in the container logs.
-* **Register**: name, email, password. A confirmation link is emailed; after confirming, the account waits for an administrator to approve it (Settings, Users). Admins are emailed when someone is waiting, and the person is emailed when approved.
-* Registration needs email, so it is hidden until SMTP is set up (Settings, Email) and can be switched off (Settings, General). Without email, admins add users directly.
+* **Invite only.** There is no public sign-up. An administrator adds a person under Settings, Users (email, optional name, role). They appear in the list as **Pending** with a **Send invite** button at the end of the row. Sending emails them a link (valid for 7 days, works once; sending again replaces it). On that page they give their name, a contact number, their pilot licence number and a secure password (at least 10 characters), and are signed in. Their row then changes to **Registered**.
+* Sending invitations needs email, so set up SMTP first (Settings, Email). Adding someone sends nothing until you press the button. Changing a pending person's email address cancels the old link.
+* **Revoke access** at any time (Settings, Users): they are signed out everywhere at once and cannot sign in or reset their password until you restore them. Flights and bookings keep their name. A pending person can be removed instead.
+* **Account page**: everyone keeps their own name, contact number and licence number up to date, can change their password, and can ask for a reset link to be emailed to themselves.
 * Forgot password: emailed reset link, valid for an hour. A reset or password change signs out other devices.
-* Passwords are hashed with scrypt, at least 10 characters. Sign-in, registration and reset requests are rate limited. Disabling a user signs them out at once. The last active administrator cannot be removed.
+* Passwords are hashed with scrypt, at least 10 characters. Sign-in, invitation and reset requests are rate limited. Revoking a user signs them out at once. The last active administrator cannot be removed.
 
 ## Stack
 
@@ -52,7 +54,7 @@ Open `http://<server>:3000` and sign in as the administrator. Health check: `GET
 ### Unraid
 
 * Put the project in `/mnt/user/appdata/flightlogger/` and run the commands above, or use the Compose Manager plugin.
-* In `.env`: `PUID=99`, `PGID=100`, `DATA_DIR=/mnt/user/appdata/flightlogger/data`, `BACKUP_HOST_DIR=/mnt/user/appdata/flightlogger/backups`. Create those folders first.
+* In `.env`: `PUID=99`, `PGID=100`, `DATA_DIR=/mnt/user/appdata/flightlogger/data`, `BACKUP_HOST_DIR=/mnt/user/appdata/flightlogger/backups`. Create those folders first, and make them writable by that user (`chown -R 99:100 /mnt/user/appdata/flightlogger/data /mnt/user/appdata/flightlogger/backups`). If the logs say `unable to open database file` or `Cannot write to the data folder`, this is the cause: the container runs as `PUID:PGID` and the host folders are owned by someone else.
 * The container has a `HEALTHCHECK`. Behind a reverse proxy over HTTPS set `COOKIE_SECURE=1` and set the public address in Settings, General so email links are right.
 
 ### Local development
@@ -79,12 +81,12 @@ Most settings are in the app. Environment variables are for what must exist befo
 
 ## Settings pages
 
-* **Users**: approve or reject registrations, add users, edit names, emails and roles, set a new password, disable or delete (users with flights or bookings are disabled, not deleted).
+* **Users**: add people and send their invitation, see who is Pending, Registered or Revoked (with contact number and licence number), edit names, emails and roles, set a new password for a registered person, revoke or restore access, remove or delete.
 * **Aircraft**: add, edit, deactivate or delete aircraft (registration, type, hourly rate, landing fee, home airfield). Maintenance items per aircraft with a due date, a due tacho or both; they show as overdue or due soon (30 days or 10 hours) here and as a banner on the calendar. Unavailable periods block bookings; you are told how many existing bookings overlap.
 * **Email**: SMTP host, port, TLS, user, password, From address, and a test email to yourself.
 * **Import / export**: CSV export with filters, and CSV import with a preview.
 * **Backup**: list, download, create and restore database backups (restore from the list, or upload a downloaded file).
-* **General**: public address (for email links) and whether registration is open.
+* **General**: public address (for the links in emails).
 
 ## Backups, import and export
 
@@ -113,7 +115,7 @@ All in `src/calc.ts`, used by the server, the tests and the browser (`/calc.js`)
 
 ## Tests
 
-`npm test` (Node's built-in runner). Covers the calculation module against the seed rows, the database, and the API end to end: sign-in and the registration, approval and reset flows, what pilots can and cannot see, flight and booking permissions, booking clashes, unavailable periods, admin guards, SMTP secrecy, and CSV import and export.
+`npm test` (Node's built-in runner). Covers the calculation module against the seed rows, the database, and the API end to end: sign-in, the invitation, registration, revoke and reset flows, the upgrade of older databases, what pilots can and cannot see, flight and booking permissions, booking clashes, unavailable periods, admin guards, SMTP secrecy, and CSV import and export.
 
 ## Layout
 

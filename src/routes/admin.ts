@@ -1,9 +1,10 @@
 import type { Hono } from 'hono';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hashPassword, passwordProblem } from '../auth.ts';
 import { Store } from '../db.ts';
+import { sendInvite } from '../accountMail.ts';
 import { runBackup } from '../backup.ts';
 import { exportBookingsCsv, exportCsv, exportPlanesCsv, exportSettingsCsv } from '../csv.ts';
 import { HttpError, baseUrl, publicUser, requireAdmin, type Ctx, type Env } from '../ctx.ts';
@@ -22,14 +23,23 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
   app.get('/api/admin/users', (c) =>
     c.json({ users: store.listUsers().map((u) => ({ ...publicUser(u), inUse: store.userInUse(u.id) })) }));
 
+  // Only an administrator can add someone. They start as invited (shown as Pending) until they register from the emailed link.
   app.post('/api/admin/users', async (c) => {
     const body = await c.req.json();
-    const email = parseEmail(body.email), name = parseName(body.name);
-    const problem = passwordProblem(body.password);
-    if (problem) throw new ValidationError(problem);
+    const email = parseEmail(body.email);
+    const name = typeof body.name === 'string' && body.name.trim() ? parseName(body.name) : email;
     if (store.getUserByEmail(email)) return c.json({ error: 'That email address already has an account.' }, 409);
-    const u = store.insertUser({ email, name, passwordHash: hashPassword(body.password), role: body.role === 'admin' ? 'admin' : 'user', status: 'active', instructor: !!body.instructor });
+    // Nobody can sign in with this: the person chooses their own password when they register.
+    const u = store.insertUser({ email, name, passwordHash: hashPassword(randomBytes(24).toString('base64url')), role: body.role === 'admin' ? 'admin' : 'user', status: 'invited', instructor: !!body.instructor });
     return c.json({ user: publicUser(u) }, 201);
+  });
+
+  app.post('/api/admin/users/:id/invite', async (c) => {
+    const u = store.getUser(c.req.param('id'));
+    if (!u) return c.json({ error: 'User not found.' }, 404);
+    if (u.status !== 'invited') return c.json({ error: 'That person has already registered.' }, 409);
+    await sendInvite(ctx, c, u, c.get('user').name);
+    return c.json({ user: publicUser(store.getUser(u.id)!) });
   });
 
   app.put('/api/admin/users/:id', async (c) => {
@@ -44,6 +54,8 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
       const other = store.getUserByEmail(email);
       if (other && other.id !== u.id) return c.json({ error: 'That email address already has an account.' }, 409);
       patch.email = email;
+      // An invitation was sent to the old address: it stops working, and a new one has to be sent.
+      if (u.status === 'invited' && email !== u.email) { patch.inviteTokenHash = null; patch.inviteTokenExpires = null; patch.invitedAt = null; }
     }
     if (body.role !== undefined) {
       if (body.role !== 'admin' && body.role !== 'user') throw new ValidationError('Role must be admin or user.');
@@ -51,11 +63,13 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     }
     if (body.instructor !== undefined) patch.instructor = !!body.instructor;
     if (body.status !== undefined) {
+      if (u.status === 'invited') throw new ValidationError('They have not registered yet. Send the invitation instead.');
       if (!['active', 'disabled'].includes(body.status)) throw new ValidationError('Status must be active or disabled.');
       patch.status = body.status;
-      if (body.status === 'disabled') patch.bumpSession = true;
+      if (body.status === 'disabled') { patch.bumpSession = true; patch.resetTokenHash = null; patch.resetTokenExpires = null; } // revoked: signed out everywhere
     }
     if (body.password) {
+      if (u.status === 'invited') throw new ValidationError('They choose their own password when they register.');
       const problem = passwordProblem(body.password);
       if (problem) throw new ValidationError(problem);
       patch.passwordHash = hashPassword(body.password);
@@ -64,12 +78,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     const losingAdmin = u.role === 'admin' && u.status === 'active' && ((patch.role && patch.role !== 'admin') || (patch.status && patch.status !== 'active'));
     if (losingAdmin && u.id === me.id) return c.json({ error: 'You cannot remove your own admin access or disable yourself.' }, 400);
     if (losingAdmin && store.countActiveAdmins() <= 1) return c.json({ error: 'There must be at least one active administrator.' }, 400);
-    const approving = u.status === 'pending_approval' && patch.status === 'active';
     store.updateUser(u.id, patch);
-    if (approving && mailer.configured()) {
-      void mailer.send(u.email, 'Your access has been approved',
-        `Hello ${u.name},\n\nAn administrator has approved your account. You can sign in now:\n\n${baseUrl(ctx, c)}/login`).catch(() => {});
-    }
     return c.json({ user: publicUser(store.getUser(u.id)!) });
   });
 
@@ -165,13 +174,12 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
 
   /* ---------- general and email ---------- */
   app.get('/api/admin/general', (c) =>
-    c.json({ baseUrl: store.kv('base_url') ?? '', allowRegistration: store.kv('allow_registration') !== '0', detectedBaseUrl: new URL(c.req.url).origin }));
+    c.json({ baseUrl: store.kv('base_url') ?? '', detectedBaseUrl: new URL(c.req.url).origin }));
   app.put('/api/admin/general', async (c) => {
     const body = await c.req.json();
     const url = typeof body.baseUrl === 'string' ? body.baseUrl.trim().replace(/\/+$/, '') : '';
     if (url && !/^https?:\/\/[^\s/]+/.test(url)) throw new ValidationError('The base URL must start with http:// or https://.');
     store.setKv('base_url', url);
-    store.setKv('allow_registration', body.allowRegistration === false ? '0' : '1');
     return c.json({ ok: true });
   });
 

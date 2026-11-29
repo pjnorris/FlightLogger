@@ -32,7 +32,10 @@ export const requireAdmin: MiddlewareHandler<Env> = async (c, next) => {
 };
 
 export function publicUser(u: UserRec) {
-  return { id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, instructor: u.instructor, lastLogin: u.lastLogin, createdAt: u.createdAt };
+  return {
+    id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, instructor: u.instructor, phone: u.phone, licenceNumber: u.licenceNumber,
+    lastLogin: u.lastLogin, createdAt: u.createdAt, invitedAt: u.invitedAt, registeredAt: u.registeredAt,
+  };
 }
 
 /** What a standard user may see of a flight: no costs, rates or payments. */

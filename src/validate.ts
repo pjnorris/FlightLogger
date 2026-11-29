@@ -62,6 +62,21 @@ export function parseName(v: unknown): string {
   return n;
 }
 
+/** A contact number: digits with an optional leading + and the usual spaces, dashes and brackets. */
+export function parsePhone(v: unknown): string {
+  const p = str(v, 30);
+  if (!p) throw new ValidationError('Enter a contact number.');
+  if (!/^\+?[\d\s().-]+$/.test(p) || p.replace(/\D/g, '').length < 7 || p.replace(/\D/g, '').length > 15) throw new ValidationError('Enter a valid contact number.');
+  return p;
+}
+/** Pilot licence number: letters, digits and the usual separators, kept upper case. */
+export function parseLicence(v: unknown): string {
+  const l = str(v, 30).toUpperCase();
+  if (!l) throw new ValidationError('Enter your pilot licence number.');
+  if (!/^[A-Z0-9][A-Z0-9 ./-]{2,29}$/.test(l)) throw new ValidationError('Enter a valid pilot licence number.');
+  return l;
+}
+
 /** Details recorded about an aircraft: key, label-free validation kind. */
 export const PLANE_DETAILS: Record<string, 'text' | 'date' | 'number'> = {
   manufacturer: 'text', serial: 'text', year: 'number', engine: 'text', propeller: 'text', seats: 'number',

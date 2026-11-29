@@ -1,12 +1,11 @@
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
 const form = $('#f'), links = $('#links'), title = $('#title'), notice = $('#notice');
-let registrationOpen = false;
 
 const NOTICES = {
-  verified: ['ok', 'Your email address is confirmed. An administrator now needs to approve your access. You will be able to sign in once they have.'],
   badlink: ['err', 'That link is invalid or has expired.'],
   reset: ['ok', 'Password changed. You can sign in now.'],
+  registered: ['ok', 'You are registered. Sign in with your email and password.'],
 };
 if (NOTICES[q.get('notice')]) { const [k, t] = NOTICES[q.get('notice')]; notice.innerHTML = ''; const p = document.createElement('div'); p.className = k; p.textContent = t; notice.append(p); }
 
@@ -39,7 +38,7 @@ function handler(fn) {
 function signIn() {
   title.textContent = 'Sign in';
   form.replaceChildren(field('email', 'Email', 'email', { autocomplete: 'username', required: true }), field('pw', 'Password', 'password', { autocomplete: 'current-password', required: true }), msgBox(), button('Sign in'));
-  links.replaceChildren(...[registrationOpen ? link('Register', register) : null, link('Forgot password?', forgot)].filter(Boolean));
+  links.replaceChildren(link('Forgot password?', forgot));
   $('#email').focus();
   handler(async () => {
     const r = await post('/api/login', { email: $('#email').value, password: $('#pw').value });
@@ -47,16 +46,29 @@ function signIn() {
   });
 }
 
-function register() {
-  title.textContent = 'Register';
-  form.replaceChildren(
-    field('name', 'Your name', 'text', { autocomplete: 'name', required: true }), field('email', 'Email', 'email', { autocomplete: 'email', required: true }),
-    field('pw', 'Password (at least 10 characters)', 'password', { autocomplete: 'new-password', required: true }), msgBox(), button('Register'));
-  links.replaceChildren(link('Back to sign in', signIn));
+/** Finish registering from the emailed invitation: name, contact number, pilot licence number and a password. */
+async function register(token) {
+  title.textContent = 'Finish registering';
+  let invite;
+  try {
+    const r = await fetch('/api/invite?token=' + encodeURIComponent(token));
+    invite = await r.json().catch(() => ({}));
+    if (!r.ok) { history.replaceState(null, '', '/login?notice=badlink'); location.reload(); return; }
+  } catch { form.replaceChildren(msgBox()); show('Could not reach the server.'); return; }
+  const who = document.createElement('p'); who.className = 'muted'; who.textContent = 'Registering ' + invite.email;
+  form.replaceChildren(who,
+    field('name', 'Your name', 'text', { autocomplete: 'name', required: true, value: invite.name || '' }),
+    field('phone', 'Contact number', 'tel', { autocomplete: 'tel', required: true }),
+    field('licence', 'Pilot licence number', 'text', { autocomplete: 'off', required: true }),
+    field('pw', 'Password (at least 10 characters)', 'password', { autocomplete: 'new-password', required: true }),
+    field('pw2', 'Password again', 'password', { autocomplete: 'new-password', required: true }),
+    msgBox(), button('Register'));
+  links.replaceChildren(link('Back to sign in', () => { history.replaceState(null, '', '/login'); signIn(); }));
+  $('#name').focus();
   handler(async () => {
-    const r = await post('/api/register', { name: $('#name').value, email: $('#email').value, password: $('#pw').value });
-    if (r.ok) { form.replaceChildren(msgBox()); show('Check your email for a confirmation link. After you confirm, an administrator needs to approve your access.', true); }
-    else show(r.data.error || 'Could not register.');
+    if ($('#pw').value !== $('#pw2').value) { show('The passwords do not match.'); return; }
+    const r = await post('/api/invite/complete', { token, name: $('#name').value, phone: $('#phone').value, licenceNumber: $('#licence').value, password: $('#pw').value });
+    if (r.ok) location.href = '/'; else show(r.data.error || 'Could not register.');
   });
 }
 
@@ -82,6 +94,5 @@ function reset(token) {
 }
 
 (async () => {
-  try { registrationOpen = (await (await fetch('/api/public')).json()).registration; } catch { /* sign in still works */ }
-  if (q.get('reset')) reset(q.get('reset')); else signIn();
+  if (q.get('invite')) register(q.get('invite')); else if (q.get('reset')) reset(q.get('reset')); else signIn();
 })();

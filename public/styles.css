@@ -207,7 +207,8 @@ select.compact{width:auto;padding:7px 10px}
 .pill.warn{color:var(--owe)}
 .pill.bad{color:var(--bad)}
 .pill.muted{color:var(--muted)}
-.row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.muted.small{font-size:12px;margin-top:2px}
+.row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap;white-space:nowrap}
 td.wrapcell{white-space:normal;min-width:12em}
 .status.toast{position:fixed;right:16px;bottom:16px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.2);z-index:50;max-width:min(420px,calc(100% - 32px))}
 .status.toast.bad{border-color:var(--bad)}

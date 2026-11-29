@@ -16,7 +16,6 @@ export async function render(view, parts) {
     h('nav', { class: 'subtabs', 'aria-label': 'Settings sections' }, TABS.map(([id, label]) => {
       const a = h('a', { href: '#/settings/' + id }, label);
       if (id === tab) a.setAttribute('aria-current', 'page');
-      if (id === 'users' && S.pendingApprovals) a.append(' ', h('span', { class: 'badge' }, S.pendingApprovals));
       return a;
     })),
     body));
@@ -36,62 +35,64 @@ const btn = (label, onClick, cls = '') => h('button', { class: 'btn small ' + cl
 const done = async (msg) => { toast(msg); await app.rerender(); };
 
 /* ================= users ================= */
-const STATUS = {
-  active: ['Active', 'ok'], disabled: ['Disabled', 'muted'],
-  pending_approval: ['Waiting for approval', 'warn'], pending_email: ['Email not confirmed', 'muted'],
-};
+/** Pending: added by an admin, has not registered yet. Registered: finished registering. Revoked: access removed by an admin. */
+const STATUS = { invited: ['Pending', 'warn'], active: ['Registered', 'ok'], disabled: ['Revoked', 'bad'] };
 
 function userDialog(u) {
+  const registered = u && u.status !== 'invited';
   const f = form([
-    { key: 'name', label: 'Name', value: u?.name ?? '', span: 2 },
-    { key: 'email', label: 'Email', type: 'email', value: u?.email ?? '', span: 2, autocomplete: 'off' },
+    { key: 'email', label: 'Email', type: 'email', value: u?.email ?? '', span: 4, autocomplete: 'off', hint: u ? '' : 'The invitation is sent to this address.' },
+    { key: 'name', label: u && registered ? 'Name' : 'Name (optional)', value: u && u.name !== u.email ? u.name : '', span: 4, hint: registered ? '' : 'They enter their own name when they register.' },
     { key: 'role', label: 'Role', type: 'select', options: [['user', 'Pilot (no costs)'], ['admin', 'Administrator']], value: u?.role ?? 'user', span: 2 },
+    ...(registered ? [{ key: 'status', label: 'Access', type: 'select', options: [['active', 'Registered'], ['disabled', 'Revoked']], value: u.status, span: 2 }] : []),
     { key: 'instructor', label: 'Instructor (can be added to bookings)', type: 'checkbox', value: !!u?.instructor, span: 4 },
-    ...(u ? [{ key: 'status', label: 'Status', type: 'select', options: [['active', 'Active'], ['disabled', 'Disabled']], value: u.status === 'disabled' ? 'disabled' : 'active', span: 2, disabled: !['active', 'disabled'].includes(u.status) }] : []),
-    { key: 'password', label: u ? 'New password (leave blank to keep)' : 'Password', type: 'password', hint: 'At least 10 characters.', span: 4, autocomplete: 'new-password' },
+    ...(registered ? [{ key: 'password', label: 'Set a new password (leave blank to keep)', type: 'password', hint: 'At least 10 characters. They can also reset it themselves.', span: 4, autocomplete: 'new-password' }] : []),
   ]);
   modal({
     title: u ? 'Edit ' + u.name : 'Add user', body: f.el,
     actions: [cancelAction, {
-      label: 'Save', kind: 'primary',
+      label: u ? 'Save' : 'Add to list', kind: 'primary',
       onClick: async () => {
         const v = f.values();
         const body = { name: v.name, email: v.email, role: v.role, instructor: v.instructor };
-        if (u && ['active', 'disabled'].includes(u.status)) body.status = v.status;
-        if (v.password) body.password = v.password;
+        if (registered) { body.status = v.status; if (v.password) body.password = v.password; }
         if (u) await api('/api/admin/users/' + u.id, 'PUT', body);
-        else await api('/api/admin/users', 'POST', { ...body, password: v.password });
-        await done(u ? 'User saved.' : 'User added.');
+        else await api('/api/admin/users', 'POST', body);
+        await done(u ? 'User saved.' : 'Added to the list. Press Send invite when you are ready.');
       },
     }],
   });
 }
 
+const sendInvite = async (u, e) => {
+  e.target.disabled = true;
+  try { await api('/api/admin/users/' + u.id + '/invite', 'POST'); await done('Invitation sent to ' + u.email + '.'); }
+  catch (err) { toast(err.message, true); e.target.disabled = false; }
+};
+
 async function users(box) {
   const { users: list } = await api('/api/admin/users');
-  const pending = list.filter((u) => u.status === 'pending_approval');
-  if (pending.length) {
-    const rows = pending.map((u) => row(u.name, u.email, fmtDateTime(u.createdAt.slice(0, 16)),
-      act(
-        btn('Approve', async () => { await api('/api/admin/users/' + u.id, 'PUT', { status: 'active' }); await done(u.name + ' approved.'); }, 'primary'),
-        btn('Reject', () => confirmDialog('Reject ' + u.name + '?', 'Their registration will be removed.', 'Reject', async () => {
-          await api('/api/admin/users/' + u.id, 'DELETE');
-          await done('Registration removed.');
-        })))));
-    box.append(h('section', 'panel', h('h2', null, `Waiting for approval (${pending.length})`), table(['Name', 'Email', 'Registered', ''], rows, '')));
-  }
+  const pending = list.filter((u) => u.status === 'invited').length;
   box.append(h('section', 'panel',
     h('div', 'bar', h('h2', { class: 'grow' }, 'Users'), saveBtn('Add user', () => userDialog(null))),
-    table(['Name', 'Email', 'Role', 'Status', 'Last sign-in', ''], list.map((u) => {
+    table(['Name', 'Email', 'Contact', 'Licence no.', 'Role', 'Status', 'Last sign-in', ''], list.map((u) => {
       const [label, kind] = STATUS[u.status] ?? [u.status, 'muted'];
-      return row(u.name, u.email, h('td', null, u.role === 'admin' ? 'Administrator' : 'Pilot', u.instructor && h('span', { class: 'pill ok', style: 'margin-left:6px' }, 'Instructor')), h('td', null, h('span', { class: 'pill ' + kind }, label)), u.lastLogin ? fmtDateTime(u.lastLogin.slice(0, 16).replace('T', 'T')) : '–',
+      const note = u.status === 'invited' ? (u.invitedAt ? 'Invited ' + fmtDateTime(u.invitedAt.slice(0, 16)).slice(0, 10) : 'Not invited yet')
+        : u.status === 'active' && u.registeredAt ? 'Since ' + fmtDateTime(u.registeredAt.slice(0, 16)).slice(0, 10) : '';
+      return row(u.name === u.email ? '–' : u.name, u.email, u.phone || '–', h('td', { class: 'mono' }, u.licenceNumber || '–'),
+        h('td', null, u.role === 'admin' ? 'Administrator' : 'Pilot', u.instructor && h('span', { class: 'pill ok', style: 'margin-left:6px' }, 'Instructor')),
+        h('td', null, h('span', { class: 'pill ' + kind }, label), note && h('div', { class: 'muted small' }, note)),
+        u.lastLogin ? fmtDateTime(u.lastLogin.slice(0, 16)) : '–',
         act(
           btn('Edit', () => userDialog(u)),
-          u.id === S.me.id ? null : u.inUse
-            ? btn(u.status === 'disabled' ? 'Enable' : 'Disable', async () => { await api('/api/admin/users/' + u.id, 'PUT', { status: u.status === 'disabled' ? 'active' : 'disabled' }); await done('Saved.'); })
-            : btn('Delete', () => confirmDialog('Delete ' + u.name + '?', 'This cannot be undone.', 'Delete', async () => { await api('/api/admin/users/' + u.id, 'DELETE'); await done('User deleted.'); }), 'danger')));
+          u.id === S.me.id ? null
+            : u.status === 'invited' ? btn('Remove', () => confirmDialog('Remove ' + (u.name === u.email ? u.email : u.name) + '?', 'They are taken off the list and any invitation link stops working.', 'Remove', async () => { await api('/api/admin/users/' + u.id, 'DELETE'); await done('Removed.'); }), 'danger')
+            : u.status === 'disabled' ? btn('Restore access', async () => { await api('/api/admin/users/' + u.id, 'PUT', { status: 'active' }); await done(u.name + ' can sign in again.'); })
+            : btn('Revoke access', () => confirmDialog('Revoke access for ' + u.name + '?', 'They are signed out everywhere at once and cannot sign in until you restore their access. Their flights and bookings stay.', 'Revoke access', async () => { await api('/api/admin/users/' + u.id, 'PUT', { status: 'disabled' }); await done('Access revoked.'); }), 'danger'),
+          u.status === 'disabled' && !u.inUse && u.id !== S.me.id ? btn('Delete', () => confirmDialog('Delete ' + u.name + '?', 'This cannot be undone.', 'Delete', async () => { await api('/api/admin/users/' + u.id, 'DELETE'); await done('User deleted.'); }), 'danger') : null,
+          u.status === 'invited' ? h('button', { class: 'btn small primary', type: 'button', onclick: (e) => sendInvite(u, e) }, u.invitedAt ? 'Resend invite' : 'Send invite') : null));
     }), 'No users.'),
-    h('p', { class: 'note' }, 'Users with flights or bookings are disabled rather than deleted, so history keeps its names. Pilots see flights and tacho readings but never costs.')));
+    h('p', { class: 'note' }, (pending ? `${pending} waiting to register. ` : '') + 'Only an administrator can add people. Press Send invite and they get an email with a link to give their name, contact number and pilot licence number, and to choose a password. Pending turns to Registered once they finish. Revoke access at any time; history keeps their name. Pilots see flights and tacho readings but never costs.')));
 }
 
 /* ================= aircraft ================= */
@@ -290,7 +291,7 @@ async function email(box) {
   const msg = h('div', 'err');
   box.append(h('section', 'panel',
     h('h2', null, 'Email (SMTP)'),
-    h('p', { class: 'note' }, 'Used to confirm new registrations, tell admins about people waiting for approval, and reset passwords. Port 587 normally uses STARTTLS (leave the box unticked); port 465 uses TLS from the start. The password is stored encrypted and is never shown again.'),
+    h('p', { class: 'note' }, 'Used to send invitations and password reset links. Port 587 normally uses STARTTLS (leave the box unticked); port 465 uses TLS from the start. The password is stored encrypted and is never shown again.'),
     h('p', null, h('span', { class: 'pill ' + (configured ? 'ok' : 'warn') }, configured ? 'Email is set up' : 'Not set up. Registration is unavailable until it is.')),
     f.el, msg,
     h('div', 'bar',
@@ -328,7 +329,7 @@ async function data(box) {
   ]);
   box.append(h('section', 'panel',
     h('h2', null, 'Export'),
-    h('p', { class: 'note' }, 'Flights: the same columns as the sheet, plus aircraft, pilot, passengers, type, notes and the rates each flight was charged at. It can be imported again. Bookings: every calendar booking and maintenance slot, past and future. Aircraft: each aircraft’s settings, details and latest service. The flights and bookings files use the aircraft and pilot chosen below; the aircraft file uses the aircraft only. Settings: the public address, registration switch, and email server details, never any passwords.'),
+    h('p', { class: 'note' }, 'Flights: the same columns as the sheet, plus aircraft, pilot, passengers, type, notes and the rates each flight was charged at. It can be imported again. Bookings: every calendar booking and maintenance slot, past and future. Aircraft: each aircraft’s settings, details and latest service. The flights and bookings files use the aircraft and pilot chosen below; the aircraft file uses the aircraft only. Settings: the public address and email server details, never any passwords.'),
     ex.el,
     h('div', 'bar',
       h('button', { class: 'btn primary', type: 'button', onclick: () => download('/api/admin/export.csv', ex.values()) }, 'Download flights CSV'),
@@ -447,7 +448,6 @@ async function general(box) {
   const g = await api('/api/admin/general');
   const f = form([
     { key: 'baseUrl', label: 'Public address of this app', value: g.baseUrl, span: 4, placeholder: g.detectedBaseUrl, hint: 'Used for links in emails, e.g. https://flights.example.com. Blank uses the address you are browsing from now.' },
-    { key: 'allowRegistration', label: 'Allow people to register (needs email set up)', type: 'checkbox', value: g.allowRegistration, span: 4 },
   ]);
   const msg = h('div', 'err');
   box.append(h('section', 'panel', h('h2', null, 'General'), f.el, msg,

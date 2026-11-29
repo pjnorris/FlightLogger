@@ -25,7 +25,6 @@ function renderChrome(name) {
     const a = h('a', { href: '#/' + id }, label);
     if (id === name) a.setAttribute('aria-current', 'page');
     if (id === 'gaps' && gaps.gapCount()) a.append(h('span', { class: 'badge', title: 'Gaps in the tacho' }, gaps.gapCount()));
-    if (id === 'settings' && S.pendingApprovals) a.append(h('span', { class: 'badge', title: 'Waiting for approval' }, S.pendingApprovals));
     nav.append(a);
   }
   const who = $('#who');

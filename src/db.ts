@@ -1,10 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Flight, Settings } from './calc.ts';
 import { randomUUID } from 'node:crypto';
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   `CREATE TABLE settings (
      id INTEGER PRIMARY KEY CHECK (id = 1),
      rate_pence INTEGER NOT NULL,
@@ -120,6 +120,35 @@ const MIGRATIONS: string[] = [
    );`,
   // One aircraft can be the default shown to everybody.
   `ALTER TABLE planes ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;`,
+  // Invite-only accounts: an admin adds a person (invited), they finish registering from an emailed link (active),
+  // and an admin can revoke them (disabled). The old self-registration states become invited. Rebuilt because the
+  // status CHECK cannot be altered; foreign keys are switched off around migrations for this.
+  `CREATE TABLE users_new (
+     id TEXT PRIMARY KEY,
+     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+     name TEXT NOT NULL,
+     password_hash TEXT NOT NULL,
+     role TEXT NOT NULL CHECK (role IN ('admin','user')),
+     status TEXT NOT NULL CHECK (status IN ('invited','active','disabled')),
+     session_version INTEGER NOT NULL DEFAULT 1,
+     invite_token_hash TEXT, invite_token_expires TEXT,
+     reset_token_hash TEXT, reset_token_expires TEXT,
+     created_at TEXT NOT NULL,
+     last_login TEXT,
+     instructor INTEGER NOT NULL DEFAULT 0,
+     phone TEXT NOT NULL DEFAULT '',
+     licence_number TEXT NOT NULL DEFAULT '',
+     invited_at TEXT,
+     registered_at TEXT
+   );
+   INSERT INTO users_new (id, email, name, password_hash, role, status, session_version, reset_token_hash, reset_token_expires, created_at, last_login, instructor, registered_at)
+     SELECT id, email, name, password_hash, role,
+            CASE WHEN status IN ('pending_email','pending_approval') THEN 'invited' ELSE status END,
+            session_version, reset_token_hash, reset_token_expires, created_at, last_login, instructor,
+            CASE WHEN status IN ('active','disabled') THEN created_at END
+     FROM users;
+   DROP TABLE users;
+   ALTER TABLE users_new RENAME TO users;`,
 ];
 
 
@@ -128,7 +157,8 @@ function parseDetails(v: unknown): Record<string, string> {
 }
 
 export type Role = 'admin' | 'user';
-export type UserStatus = 'pending_email' | 'pending_approval' | 'active' | 'disabled';
+/** invited: added by an admin, not registered yet. active: registered. disabled: access revoked by an admin. */
+export type UserStatus = 'invited' | 'active' | 'disabled';
 
 export interface User {
   id: string;
@@ -137,14 +167,19 @@ export interface User {
   role: Role;
   status: UserStatus;
   instructor: boolean;
+  phone: string;
+  licenceNumber: string;
   sessionVersion: number;
   createdAt: string;
   lastLogin: string | null;
+  /** When the invitation email was last sent, and when they completed registration. */
+  invitedAt: string | null;
+  registeredAt: string | null;
 }
 export interface UserRec extends User {
   passwordHash: string;
-  emailTokenHash: string | null;
-  emailTokenExpires: string | null;
+  inviteTokenHash: string | null;
+  inviteTokenExpires: string | null;
   resetTokenHash: string | null;
   resetTokenExpires: string | null;
 }
@@ -182,7 +217,13 @@ export class Store {
   db: DatabaseSync;
 
   constructor(path: string) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    if (path !== ':memory:') {
+      const dir = dirname(path);
+      try { mkdirSync(dir, { recursive: true }); accessSync(dir, constants.R_OK | constants.W_OK); } catch {
+        const who = typeof process.getuid === 'function' ? `${process.getuid()}:${process.getgid?.()}` : 'this user';
+        throw new Error(`Cannot write to the data folder ${dir}. The app runs as ${who}, so that folder on the host must be owned by or writable for that user (set PUID and PGID in .env to match, or chown the folder).`);
+      }
+    }
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.migrate();
@@ -192,6 +233,7 @@ export class Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)');
     const row = this.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number | null };
     const current = row.v ?? 0;
+    this.db.exec('PRAGMA foreign_keys = OFF'); // table rebuilds need it; it cannot be changed inside a transaction
     for (let v = current; v < MIGRATIONS.length; v++) {
       this.db.exec('BEGIN');
       try {
@@ -200,9 +242,11 @@ export class Store {
         this.db.exec('COMMIT');
       } catch (e) {
         this.db.exec('ROLLBACK');
+        this.db.exec('PRAGMA foreign_keys = ON');
         throw e;
       }
     }
+    this.db.exec('PRAGMA foreign_keys = ON');
   }
 
   tx<T>(fn: () => T): T {
@@ -274,8 +318,9 @@ export class Store {
   private userFrom(r: any): UserRec {
     return {
       id: r.id, email: r.email, name: r.name, role: r.role, status: r.status, instructor: !!r.instructor, sessionVersion: r.session_version,
+      phone: r.phone ?? '', licenceNumber: r.licence_number ?? '', invitedAt: r.invited_at ?? null, registeredAt: r.registered_at ?? null,
       createdAt: r.created_at, lastLogin: r.last_login, passwordHash: r.password_hash,
-      emailTokenHash: r.email_token_hash, emailTokenExpires: r.email_token_expires,
+      inviteTokenHash: r.invite_token_hash, inviteTokenExpires: r.invite_token_expires,
       resetTokenHash: r.reset_token_hash, resetTokenExpires: r.reset_token_expires,
     };
   }
@@ -287,25 +332,28 @@ export class Store {
     const r = this.db.prepare('SELECT * FROM users WHERE email = ?').get(email);
     return r ? this.userFrom(r) : null;
   }
-  getUserByToken(kind: 'email' | 'reset', hash: string): UserRec | null {
-    const col = kind === 'email' ? 'email_token_hash' : 'reset_token_hash';
+  getUserByToken(kind: 'invite' | 'reset', hash: string): UserRec | null {
+    const col = kind === 'invite' ? 'invite_token_hash' : 'reset_token_hash';
     const r = this.db.prepare(`SELECT * FROM users WHERE ${col} = ?`).get(hash);
     return r ? this.userFrom(r) : null;
   }
   listUsers(): UserRec[] {
-    return this.db.prepare("SELECT * FROM users ORDER BY (status = 'pending_approval') DESC, name COLLATE NOCASE").all().map((r) => this.userFrom(r));
+    return this.db.prepare("SELECT * FROM users ORDER BY (status = 'invited') DESC, name COLLATE NOCASE").all().map((r) => this.userFrom(r));
   }
   insertUser(u: { email: string; name: string; passwordHash: string; role: Role; status: UserStatus; instructor?: boolean }): UserRec {
     const id = randomUUID();
-    this.db.prepare('INSERT INTO users (id, email, name, password_hash, role, status, instructor, created_at) VALUES (?,?,?,?,?,?,?,?)')
-      .run(id, u.email, u.name, u.passwordHash, u.role, u.status, u.instructor ? 1 : 0, nowIso());
+    const now = nowIso();
+    this.db.prepare('INSERT INTO users (id, email, name, password_hash, role, status, instructor, created_at, registered_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(id, u.email, u.name, u.passwordHash, u.role, u.status, u.instructor ? 1 : 0, now, u.status === 'invited' ? null : now);
     return this.getUser(id)!;
   }
   updateUser(id: string, patch: Partial<{ email: string; name: string; passwordHash: string; role: Role; status: UserStatus; instructor: boolean;
-    emailTokenHash: string | null; emailTokenExpires: string | null; resetTokenHash: string | null; resetTokenExpires: string | null; lastLogin: string; bumpSession: boolean }>) {
+    phone: string; licenceNumber: string; invitedAt: string | null; registeredAt: string | null;
+    inviteTokenHash: string | null; inviteTokenExpires: string | null; resetTokenHash: string | null; resetTokenExpires: string | null; lastLogin: string; bumpSession: boolean }>) {
     const cols: Record<string, string> = {
       email: 'email', name: 'name', passwordHash: 'password_hash', role: 'role', status: 'status', instructor: 'instructor',
-      emailTokenHash: 'email_token_hash', emailTokenExpires: 'email_token_expires',
+      phone: 'phone', licenceNumber: 'licence_number', invitedAt: 'invited_at', registeredAt: 'registered_at',
+      inviteTokenHash: 'invite_token_hash', inviteTokenExpires: 'invite_token_expires',
       resetTokenHash: 'reset_token_hash', resetTokenExpires: 'reset_token_expires', lastLogin: 'last_login',
     };
     const sets: string[] = [];
@@ -525,7 +573,9 @@ export class Store {
           const shared = cols('main', t).filter((c) => theirs.has(c));
           if (!shared.length) continue;
           const list = shared.map(q).join(', ');
-          this.db.exec(`INSERT INTO main.${q(t)} (${list}) SELECT ${list} FROM bk.${q(t)}${keep}`);
+          // Backups from before invite-only accounts used other statuses for people who had not finished registering.
+          const pick = shared.map((c) => (t === 'users' && c === 'status' ? "CASE WHEN status IN ('pending_email','pending_approval') THEN 'invited' ELSE status END" : q(c))).join(', ');
+          this.db.exec(`INSERT INTO main.${q(t)} (${list}) SELECT ${pick} FROM bk.${q(t)}${keep}`);
         }
         if ((this.db.prepare('PRAGMA foreign_key_check').all() as unknown[]).length) throw new Error('The backup is inconsistent, so nothing was changed.');
         this.db.exec('COMMIT');

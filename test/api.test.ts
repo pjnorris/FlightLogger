@@ -13,6 +13,7 @@ class FakeMailer extends Mailer {
   override async send(to: string | string[], subject: string, text: string) { this.sent.push({ to, subject, text }); }
 }
 
+const mailers = new WeakMap<object, FakeMailer>();
 function setup(today = '2026-08-01') {
   const store = new Store(':memory:');
   const { admin } = ensureAdmin(store, { ADMIN_EMAIL: 'boss@club.test', ADMIN_PASSWORD: 'correct-horse-battery' });
@@ -22,6 +23,7 @@ function setup(today = '2026-08-01') {
     secureCookie: false, backupDir: '/tmp/none', backupKeep: 3, today: () => today,
     publicDir: new URL('../public', import.meta.url).pathname, srcDir: new URL('../src', import.meta.url).pathname,
   });
+  mailers.set(app, mailer);
   return { store, mailer, app, admin };
 }
 type App = ReturnType<typeof setup>['app'];
@@ -42,10 +44,20 @@ async function login(app: App, email: string, password: string) {
   assert.equal(r.res.status, 200, r.text);
   return r.cookie;
 }
-/** Create an active standard user through the admin API and sign them in. */
+/** The invitation link's token from the most recent email to this address. */
+function inviteToken(mailer: FakeMailer, to: string) {
+  const m = [...mailer.sent].reverse().find((x) => x.to === to && /invite=/.test(x.text));
+  return m!.text.match(/invite=([\w-]+)/)![1]!;
+}
+/** Add a person as an admin, send the invitation, and complete their registration. Returns their id and a signed-in cookie. */
 async function makeUser(app: App, adminCookie: string, email = 'pat@club.test', name = 'Pat Pilot') {
-  const r = await call(app, 'POST', '/api/admin/users', { name, email, password: 'another-long-password', role: 'user' }, adminCookie);
+  const mailer = mailers.get(app)!;
+  const r = await call(app, 'POST', '/api/admin/users', { email, role: 'user' }, adminCookie);
   assert.equal(r.res.status, 201, r.text);
+  const sent = await call(app, 'POST', `/api/admin/users/${r.json.user.id}/invite`, {}, adminCookie);
+  assert.equal(sent.res.status, 200, sent.text);
+  const done = await call(app, 'POST', '/api/invite/complete', { token: inviteToken(mailer, email), name, phone: '07700 900123', licenceNumber: 'GB.PPL.12345', password: 'another-long-password' });
+  assert.equal(done.res.status, 200, done.text);
   return { id: r.json.user.id as string, cookie: await login(app, email, 'another-long-password') };
 }
 const flightBody = (planeId: string, extra = {}) => ({
@@ -68,48 +80,131 @@ test('the app shell redirects to login without a session', async () => {
   assert.equal(r.headers.get('location'), '/login');
 });
 
-test('registration: confirm email, then wait for approval, then sign in', async () => {
-  const { app, mailer } = setup();
-  const reg = await call(app, 'POST', '/api/register', { name: 'New Pilot', email: 'new@club.test', password: 'a-long-password-1' });
-  assert.equal(reg.res.status, 200);
-  const link = mailer.sent[0]!.text.match(/token=([\w-]+)/)![1]!;
-  // cannot sign in before confirming
-  assert.equal((await call(app, 'POST', '/api/login', { email: 'new@club.test', password: 'a-long-password-1' })).res.status, 403);
-  const verify = await app.request('/verify?token=' + link);
-  assert.equal(verify.headers.get('location'), '/login?notice=verified');
-  // admins are told someone is waiting
-  assert.ok(mailer.sent.some((m) => String(m.to).includes('boss@club.test') && /waiting for approval/.test(m.subject)));
-  // confirmed but not approved
-  const waiting = await call(app, 'POST', '/api/login', { email: 'new@club.test', password: 'a-long-password-1' });
-  assert.equal(waiting.res.status, 403);
-  assert.match(waiting.json.error, /approve/);
-  // a link only works once
-  assert.equal((await app.request('/verify?token=' + link)).headers.get('location'), '/login?notice=badlink');
-  // admin approves
+test('only an admin can add someone: they start pending, are invited by email, and register themselves', async () => {
+  const { app, mailer, store } = setup();
   const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
-  const users = await call(app, 'GET', '/api/admin/users', undefined, adminCookie);
-  const pending = users.json.users.find((u: any) => u.email === 'new@club.test');
-  assert.equal(pending.status, 'pending_approval');
-  assert.equal((await call(app, 'PUT', '/api/admin/users/' + pending.id, { status: 'active' }, adminCookie)).res.status, 200);
-  assert.ok(mailer.sent.some((m) => m.to === 'new@club.test' && /approved/.test(m.subject)));
+  // no self-registration
+  assert.notEqual((await call(app, 'POST', '/api/register', { name: 'X', email: 'x@club.test', password: 'a-long-password-1' }, adminCookie)).res.status, 201);
+  assert.equal(store.getUserByEmail('x@club.test'), null);
+
+  const added = await call(app, 'POST', '/api/admin/users', { email: 'New@Club.test', role: 'user', instructor: true }, adminCookie);
+  assert.equal(added.res.status, 201, added.text);
+  const id = added.json.user.id;
+  assert.equal(added.json.user.status, 'invited');
+  assert.equal(added.json.user.email, 'new@club.test');
+  assert.equal(added.json.user.invitedAt, null);
+  assert.equal(mailer.sent.length, 0, 'adding someone does not send anything yet');
+  assert.equal((await call(app, 'POST', '/api/admin/users', { email: 'new@club.test' }, adminCookie)).res.status, 409);
+
+  // pending: listed, cannot sign in, not offered as a pilot
+  const listed = (await call(app, 'GET', '/api/admin/users', undefined, adminCookie)).json.users.find((u: any) => u.id === id);
+  assert.equal(listed.status, 'invited');
+  assert.equal((await call(app, 'POST', '/api/login', { email: 'new@club.test', password: 'anything-at-all-1' })).res.status, 401);
+  assert.ok(!(await call(app, 'GET', '/api/state', undefined, adminCookie)).json.users.some((u: any) => u.id === id));
+
+  // sending needs email
+  mailer.on = false;
+  assert.equal((await call(app, 'POST', `/api/admin/users/${id}/invite`, {}, adminCookie)).res.status, 503);
+  mailer.on = true;
+  const sent = await call(app, 'POST', `/api/admin/users/${id}/invite`, {}, adminCookie);
+  assert.equal(sent.res.status, 200, sent.text);
+  assert.ok(sent.json.user.invitedAt);
+  assert.equal(mailer.sent.at(-1)!.to, 'new@club.test');
+  const first = inviteToken(mailer, 'new@club.test');
+  assert.equal((await call(app, 'GET', '/api/invite?token=' + first)).json.email, 'new@club.test');
+
+  // resending replaces the link
+  await call(app, 'POST', `/api/admin/users/${id}/invite`, {}, adminCookie);
+  const token = inviteToken(mailer, 'new@club.test');
+  assert.notEqual(token, first);
+  assert.equal((await call(app, 'GET', '/api/invite?token=' + first)).res.status, 400);
+
+  // details are all required and checked
+  const ok = { token, name: 'Nina New', phone: '+44 7700 900456', licenceNumber: 'gb.ppl.99887', password: 'a-long-password-1' };
+  for (const bad of [{ name: '' }, { phone: '' }, { phone: 'abc' }, { phone: '123' }, { licenceNumber: '' }, { licenceNumber: '!!' }, { password: 'short' }]) {
+    const r = await call(app, 'POST', '/api/invite/complete', { ...ok, ...bad });
+    assert.equal(r.res.status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await call(app, 'POST', '/api/invite/complete', { ...ok, token: 'nope' })).res.status, 400);
+  assert.equal(store.getUser(id)!.status, 'invited');
+
+  const done = await call(app, 'POST', '/api/invite/complete', ok);
+  assert.equal(done.res.status, 200, done.text);
+  assert.ok(done.cookie.startsWith('fl_session='), 'registering signs them in');
+  const me = (await call(app, 'GET', '/api/me', undefined, done.cookie)).json.user;
+  assert.deepEqual([me.name, me.phone, me.licenceNumber, me.status, me.instructor], ['Nina New', '+44 7700 900456', 'GB.PPL.99887', 'active', true]);
+  assert.ok(me.registeredAt);
+
+  // the list now says registered, the link is used up, and the password works
+  const after = (await call(app, 'GET', '/api/admin/users', undefined, adminCookie)).json.users.find((u: any) => u.id === id);
+  assert.equal(after.status, 'active');
+  assert.equal(after.licenceNumber, 'GB.PPL.99887');
+  assert.equal((await call(app, 'POST', '/api/invite/complete', ok)).res.status, 400);
+  assert.equal((await call(app, 'POST', `/api/admin/users/${id}/invite`, {}, adminCookie)).res.status, 409);
   await login(app, 'new@club.test', 'a-long-password-1');
 });
 
-test('registration is unavailable without email and can be closed', async () => {
-  const { app, mailer } = setup();
-  mailer.on = false;
-  assert.equal((await call(app, 'POST', '/api/register', { name: 'X', email: 'x@club.test', password: 'a-long-password-1' })).res.status, 503);
-  mailer.on = true;
+test('an invitation expires, and changing the address kills the old link', async () => {
+  const { app, mailer, store } = setup();
   const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
-  await call(app, 'PUT', '/api/admin/general', { baseUrl: '', allowRegistration: false }, adminCookie);
-  assert.equal((await call(app, 'POST', '/api/register', { name: 'X', email: 'x@club.test', password: 'a-long-password-1' })).res.status, 403);
+  const id = (await call(app, 'POST', '/api/admin/users', { email: 'late@club.test' }, adminCookie)).json.user.id;
+  await call(app, 'POST', `/api/admin/users/${id}/invite`, {}, adminCookie);
+  const token = inviteToken(mailer, 'late@club.test');
+  store.updateUser(id, { inviteTokenExpires: new Date(Date.now() - 1000).toISOString() });
+  assert.equal((await call(app, 'GET', '/api/invite?token=' + token)).res.status, 400);
+  await call(app, 'POST', `/api/admin/users/${id}/invite`, {}, adminCookie);
+  const fresh = inviteToken(mailer, 'late@club.test');
+  assert.equal((await call(app, 'GET', '/api/invite?token=' + fresh)).res.status, 200);
+  const moved = await call(app, 'PUT', '/api/admin/users/' + id, { email: 'other@club.test' }, adminCookie);
+  assert.equal(moved.json.user.invitedAt, null);
+  assert.equal((await call(app, 'GET', '/api/invite?token=' + fresh)).res.status, 400);
+  // an unregistered person cannot be made active or given a password by an admin
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + id, { status: 'active' }, adminCookie)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + id, { password: 'a-long-password-1' }, adminCookie)).res.status, 400);
+  // and can simply be removed
+  assert.equal((await call(app, 'DELETE', '/api/admin/users/' + id, undefined, adminCookie)).res.status, 200);
 });
 
-test('registering an existing address gives the same answer and creates nothing', async () => {
-  const { app, store } = setup();
-  const r = await call(app, 'POST', '/api/register', { name: 'Dup', email: 'boss@club.test', password: 'a-long-password-1' });
-  assert.equal(r.res.status, 200);
-  assert.equal(store.listUsers().length, 1);
+test('an admin can revoke an account at any time, and restore it', async () => {
+  const { app } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + pat.id, { status: 'disabled' }, adminCookie)).res.status, 200);
+  assert.equal((await call(app, 'GET', '/api/me', undefined, pat.cookie)).res.status, 401, 'signed out at once');
+  const denied = await call(app, 'POST', '/api/login', { email: 'pat@club.test', password: 'another-long-password' });
+  assert.equal(denied.res.status, 403);
+  assert.match(denied.json.error, /revoked/);
+  // a revoked account cannot get back in through a password reset either
+  const { mailer } = { mailer: mailers.get(app)! };
+  const before = mailer.sent.length;
+  await call(app, 'POST', '/api/forgot', { email: 'pat@club.test' });
+  assert.equal(mailer.sent.length, before);
+  assert.equal((await call(app, 'PUT', '/api/admin/users/' + pat.id, { status: 'active' }, adminCookie)).res.status, 200);
+  await login(app, 'pat@club.test', 'another-long-password');
+});
+
+test('people manage their own details and can ask for a reset link', async () => {
+  const { app, mailer } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const put = (b: object) => call(app, 'PUT', '/api/me', b, pat.cookie);
+  assert.equal((await put({ name: 'Pat P', phone: '01234 567890', licenceNumber: 'ppl 4455' })).res.status, 200);
+  const me = (await call(app, 'GET', '/api/me', undefined, pat.cookie)).json.user;
+  assert.deepEqual([me.name, me.phone, me.licenceNumber], ['Pat P', '01234 567890', 'PPL 4455']);
+  assert.equal((await put({ name: 'Pat P', phone: 'x', licenceNumber: 'PPL 4455' })).res.status, 400);
+  assert.equal((await put({ name: 'Pat P', phone: '01234 567890', licenceNumber: '' })).res.status, 400);
+  assert.equal((await put({ name: '', phone: '01234 567890', licenceNumber: 'PPL 4455' })).res.status, 400);
+
+  const r = await call(app, 'POST', '/api/me/reset-request', {}, pat.cookie);
+  assert.equal(r.res.status, 200, r.text);
+  const mail = mailer.sent.at(-1)!;
+  assert.equal(mail.to, 'pat@club.test');
+  const token = mail.text.match(/reset=([\w-]+)/)![1]!;
+  assert.equal((await call(app, 'POST', '/api/reset', { token, password: 'brand-new-password' })).res.status, 200);
+  await login(app, 'pat@club.test', 'brand-new-password');
+  assert.equal((await call(app, 'POST', '/api/me/reset-request', {})).res.status, 401, 'needs sign-in');
+  mailer.on = false;
+  assert.equal((await call(app, 'POST', '/api/me/reset-request', {}, await login(app, 'pat@club.test', 'brand-new-password'))).res.status, 503);
 });
 
 test('password reset by email, which also signs out old sessions', async () => {
@@ -617,7 +712,7 @@ test('import reads the file to see which export it is, and restores each one', a
 test('settings export carries no passwords, and importing it restores the settings', async () => {
   const a = setup();
   const adminA = await login(a.app, 'boss@club.test', 'correct-horse-battery');
-  await call(a.app, 'PUT', '/api/admin/general', { baseUrl: 'https://flights.example.com/', allowRegistration: false }, adminA);
+  await call(a.app, 'PUT', '/api/admin/general', { baseUrl: 'https://flights.example.com/' }, adminA);
   await call(a.app, 'PUT', '/api/admin/smtp', { host: 'smtp.example.com', port: 587, secure: false, user: 'me', pass: 'super-secret-pass', from: 'Log <log@example.com>' }, adminA);
   const csv = await (await a.app.request('/api/admin/export-settings.csv', { headers: { cookie: adminA } })).text();
   assert.ok(csv.startsWith('Setting,Value\n'));
@@ -633,7 +728,6 @@ test('settings export carries no passwords, and importing it restores the settin
   assert.ok(prev.json.items.some((i: any) => i.title === 'SMTP host' && i.detail === 'blank → smtp.example.com'));
   await imp(csv, true);
   assert.equal(b.store.kv('base_url'), 'https://flights.example.com');
-  assert.equal(b.store.kv('allow_registration'), '0');
   assert.equal(b.store.kv('smtp.host'), 'smtp.example.com');
   assert.equal(b.store.kv('smtp.pass'), null, 'a password is never imported');
   assert.equal((await imp(csv, false)).json.toUpdate, 0, 'nothing left to change');

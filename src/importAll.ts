@@ -230,7 +230,6 @@ const SETTINGS: Spec[] = [
     if (url && !/^https?:\/\/[^\s/]+/.test(url)) throw new ValidationError('The public address must start with http:// or https://.');
     s.setKv('base_url', url);
   } },
-  { label: 'Allow registration', get: (s) => (s.kv('allow_registration') !== '0' ? 'Yes' : 'No'), set: (s, v) => s.setKv('allow_registration', yesNo(v, 'Allow registration') ? '1' : '0') },
   { label: 'SMTP host', get: (s) => s.kv('smtp.host') ?? '', set: (s, v) => s.setKv('smtp.host', v) },
   { label: 'SMTP port', get: (s) => s.kv('smtp.port') ?? '', set: (s, v) => { if (v) whole(v, 'SMTP port', 1, 65535); s.setKv('smtp.port', v); } },
   { label: 'SMTP TLS from the start', get: (s) => (s.kv('smtp.secure') === '1' ? 'Yes' : 'No'), set: (s, v) => s.setKv('smtp.secure', yesNo(v, 'SMTP TLS from the start') ? '1' : '0') },

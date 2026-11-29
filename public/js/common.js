@@ -33,7 +33,7 @@ export async function api(path, method = 'GET', body) {
 }
 
 /* ---------- shared state, loaded from /api/state ---------- */
-export const S = { me: null, planes: [], users: [], flights: [], maintenance: [], pendingApprovals: 0 };
+export const S = { me: null, planes: [], users: [], flights: [], maintenance: [] };
 export const isAdmin = () => S.me?.role === 'admin';
 
 export async function loadState() {

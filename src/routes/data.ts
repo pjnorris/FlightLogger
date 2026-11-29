@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { hashPassword, passwordProblem, verifyPassword } from '../auth.ts';
 import { HttpError, publicFlight, publicUser, type Ctx, type Env } from '../ctx.ts';
 import type { Flight } from '../calc.ts';
-import { ValidationError, parseBooking, parseFlight, parseName } from '../validate.ts';
+import { sendResetLink } from '../accountMail.ts';
+import { ValidationError, parseBooking, parseFlight, parseLicence, parseName, parsePhone } from '../validate.ts';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -23,8 +24,19 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
   app.put('/api/me', async (c) => {
     const u = c.get('user');
     const body = await c.req.json();
-    store.updateUser(u.id, { name: parseName(body.name) });
+    // Everyone keeps their own details up to date.
+    store.updateUser(u.id, { name: parseName(body.name), phone: parsePhone(body.phone), licenceNumber: parseLicence(body.licenceNumber) });
     return c.json({ user: publicUser(store.getUser(u.id)!) });
+  });
+
+  // Ask for a password reset link to be emailed to yourself (the same link as "Forgot password" on the sign-in page).
+  app.post('/api/me/reset-request', async (c) => {
+    const key = 'rr:' + c.get('user').id;
+    const wait = ctx.throttle.locked(key);
+    if (wait) return c.json({ error: `Too many requests. Try again in ${wait} seconds.` }, 429);
+    ctx.throttle.fail(key);
+    await sendResetLink(ctx, c, c.get('user'));
+    return c.json({ ok: true, message: `A reset link is on its way to ${c.get('user').email}.` });
   });
 
   app.post('/api/me/password', async (c) => {
@@ -65,7 +77,6 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
       flights: admin ? flights : flights.map(publicFlight),
       maintenance: store.listMaintenance(),
       services: admin ? services : [],
-      pendingApprovals: admin ? allUsers.filter((u) => u.status === 'pending_approval').length : 0,
     });
   });
 
