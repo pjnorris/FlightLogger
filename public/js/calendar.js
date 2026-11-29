@@ -1,7 +1,7 @@
 import { sortFlights } from '/calc.js';
 import { dayLine } from './dayline.js';
 import {
-  S, addMonth, api, app, activePlanes, activeUsers, defaultPlaneId, newDefaultPlane, cancelAction, confirmDialog, fmtDateTime, form, h, isAdmin, modal, monthLabel, monthNow,
+  allDayToggle, S, addMonth, api, app, activePlanes, activeUsers, defaultPlaneId, newDefaultPlane, cancelAction, confirmDialog, fmtDateTime, form, h, isAdmin, modal, monthLabel, monthNow,
   optionsOf, planeReg, plane, todayISO, toast, userName,
 } from './common.js';
 
@@ -123,6 +123,9 @@ const dayShort = (dt) => new Date(dt.slice(0, 10) + 'T12:00:00').toLocaleDateStr
 /** "Sunday 7 June 2026, 09:00 to 12:00", or both days when the booking spans midnight. */
 function whenText(start, end) {
   if (!start || !end) return '';
+  if (start.slice(11, 16) === '00:00' && end.slice(11, 16) === '23:59') { // whole days
+    return start.slice(0, 10) === end.slice(0, 10) ? `${dayLong(start)}, all day` : `${dayShort(start)} to ${dayShort(end)}, all day`;
+  }
   if (start.slice(0, 10) === end.slice(0, 10)) return `${dayLong(start)}, ${start.slice(11, 16)} to ${end.slice(11, 16)}`;
   return `${dayShort(start)} ${start.slice(11, 16)} to ${dayShort(end)} ${end.slice(11, 16)}`;
 }
@@ -153,9 +156,11 @@ function openBooking(b, date) {
     { key: 'kind', label: 'Type', type: 'select', options: [['booking', 'Booking'], ['maintenance', 'Maintenance']], value: b?.kind ?? 'booking', span: 2, hidden: !admin },
     { key: 'start', label: 'From', type: 'datetime', minuteStep: 15, min: b ? undefined : todayISO() + 'T00:00', value: b?.start ?? `${date}T09:00`, span: 2 },
     { key: 'end', label: 'To', type: 'datetime', minuteStep: 15, value: b?.end ?? `${date}T12:00`, span: 2 },
+    { key: 'allDay', label: 'All day (whole days, midnight to midnight)', type: 'checkbox', value: false, span: 4 },
     { key: 'instructorId', label: 'Instructor', type: 'select', options: [['', 'None'], ...optionsOf(instructors, (u) => u.name)], value: b?.instructorId ?? '', span: 4, hint: instructors.length ? '' : (admin ? 'No instructors yet. Mark people as instructors in Settings, Users.' : '') },
     { key: 'notes', label: 'Notes (visible to everyone)', type: 'textarea', value: b?.notes ?? '' },
   ]);
+  allDayToggle(f.inputs.start, f.inputs.end, f.inputs.allDay);
   const syncKind = () => { f.inputs.instructorId.closest('.field').hidden = f.inputs.kind.value === 'maintenance'; };
   f.inputs.kind.addEventListener('change', syncKind);
   syncKind();

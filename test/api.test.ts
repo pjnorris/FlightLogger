@@ -327,6 +327,13 @@ test('unavailable periods block bookings and report affected ones', async () => 
   assert.equal(r.res.status, 409);
   assert.match(r.json.error, /Annual/);
   assert.equal((await call(app, 'POST', '/api/bookings', { planeId: plane.id, start: '2026-10-03T09:00', end: '2026-10-03T10:00' }, adminCookie)).res.status, 201);
+  // An unavailable period can be edited: the dates, and the reason.
+  const put = await call(app, 'PUT', `/api/admin/blocks/${blk.json.block.id}`, { start: '2026-10-05T00:00', end: '2026-10-05T23:59', reason: 'Repair' }, adminCookie);
+  assert.equal(put.res.status, 200);
+  assert.equal(store.getBlock(blk.json.block.id)!.reason, 'Repair');
+  assert.equal(store.getBlock(blk.json.block.id)!.end, '2026-10-05T23:59');
+  assert.equal((await call(app, 'PUT', `/api/admin/blocks/${blk.json.block.id}`, { start: '2026-10-05T00:00', end: '2026-10-04T00:00' }, adminCookie)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/blocks/nope', { start: '2026-10-05T00:00', end: '2026-10-06T00:00' }, adminCookie)).res.status, 404);
 });
 
 test('the last active admin cannot be demoted, disabled or deleted; users with records are disabled not deleted', async () => {

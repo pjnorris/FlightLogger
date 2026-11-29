@@ -168,6 +168,14 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     const affected = store.listBookings(r.start, r.end, planeId).length;
     return c.json({ block, affectedBookings: affected }, 201);
   });
+  app.put('/api/admin/blocks/:id', async (c) => {
+    const old = store.getBlock(c.req.param('id'));
+    if (!old) return c.json({ error: 'Unavailable period not found.' }, 404);
+    const body = await c.req.json();
+    const block = { ...old, ...parseRange(body, 'unavailable period'), reason: typeof body.reason === 'string' ? body.reason.trim().slice(0, 120) : old.reason };
+    store.saveBlock(block);
+    return c.json({ block, affectedBookings: store.listBookings(block.start, block.end, block.planeId).length });
+  });
   app.get('/api/admin/planes/:id/blocks', (c) =>
     c.json({ blocks: store.listBlocks(new Date().toISOString().slice(0, 16)).filter((b) => b.planeId === c.req.param('id')) }));
   app.delete('/api/admin/blocks/:id', (c) => { store.deleteBlock(c.req.param('id')); return c.json({ ok: true }); });
@@ -200,7 +208,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     try {
       await mailer.send(to, 'Flight log test email', 'If you can read this, the email settings work.');
     } catch (e) {
-      if (e instanceof MailError) return c.json({ error: e.message }, 502);
+      if (e instanceof MailError) return c.json({ error: e.message }, 422);
       throw e;
     }
     return c.json({ ok: true, to });

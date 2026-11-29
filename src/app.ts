@@ -89,7 +89,7 @@ export function createApp(ctx: Ctx): Hono<Env> {
   app.onError((e, c) => {
     if (e instanceof ValidationError) return c.json({ error: e.message }, 400);
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 409);
-    if (e instanceof MailError) return c.json({ error: e.message }, 502);
+    if (e instanceof MailError) return c.json({ error: e.message }, 422);
     console.error(e);
     return c.json({ error: 'Something went wrong.' }, 500);
   });

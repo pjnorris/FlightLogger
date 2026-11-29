@@ -28,7 +28,7 @@ export async function api(path, method = 'GET', body) {
   try { r = await fetch(path, opts); } catch { throw new Error('Cannot reach the server.'); }
   if (r.status === 401) { location.href = '/login'; throw new Error('Not signed in.'); }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(data.error || 'Request failed.'); e.code = data.code; e.data = data; throw e; }
+  if (!r.ok) { const e = new Error(data.error || `Request failed (HTTP ${r.status}${r.statusText ? ' ' + r.statusText : ''}). If you use a reverse proxy, check its timeout and error pages; the app log has details.`); e.code = data.code; e.data = data; throw e; }
   return data;
 }
 
@@ -234,6 +234,29 @@ const pad = (n) => String(n).padStart(2, '0');
  * opts.mode 'date': value 'YYYY-MM-DD', shown dd/mm/yyyy.   opts.mode 'time': value 'HH:MM' (24-hour).
  * opts.min is the earliest selectable day. opts.clearable adds a Clear button. input.value reads and writes the raw value.
  */
+/**
+ * Wire an "All day" tick box to a start and end date-time pair. Ticked, the start snaps to 00:00 and the end to 23:59
+ * of its own day, and stays snapped when a different day is picked. Starts ticked when the existing range already covers whole days.
+ */
+export function allDayToggle(startInput, endInput, box) {
+  const snap = () => {
+    if (!box.checked) return;
+    if (startInput.value) startInput.value = startInput.value.slice(0, 10) + 'T00:00';
+    let endDay = (endInput.value || startInput.value).slice(0, 10);
+    if (startInput.value && endDay < startInput.value.slice(0, 10)) endDay = startInput.value.slice(0, 10); // the end never falls before the start
+    if (endDay) endInput.value = endDay + 'T23:59';
+    startInput.dispatchEvent(new Event('input', { bubbles: true }));
+    endInput.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  box.checked = !!startInput.value && startInput.value.slice(11, 16) === '00:00' && endInput.value.slice(11, 16) === '23:59';
+  const look = () => { startInput.setDateOnly?.(box.checked); endInput.setDateOnly?.(box.checked); }; // no hh:mm while it is all day
+  look();
+  box.addEventListener('change', look);
+  box.addEventListener('change', snap);
+  startInput.addEventListener('change', snap);
+  endInput.addEventListener('change', snap);
+}
+
 export function dateTimeBox(input, opts = {}) {
   const mode = opts.mode ?? 'datetime';
   const hasDate = mode !== 'time', hasTime = mode !== 'date';
@@ -241,14 +264,16 @@ export function dateTimeBox(input, opts = {}) {
   const step = opts.minuteStep ?? 1; // minute buttons shown every `step` minutes
   const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
   let iso = '';
+  let dateOnly = false; // set by setDateOnly(): a date-time box that shows and asks for the day only (an "All day" entry)
   const fmt = (v) => {
     if (!v) return '';
     if (mode === 'time') return v;
     const d = `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}`;
-    return mode === 'date' ? d : `${d} ${v.slice(11, 16)}`;
+    return mode === 'date' || dateOnly ? d : `${d} ${v.slice(11, 16)}`;
   };
   const show = (v) => proto.set.call(input, fmt(v));
   Object.defineProperty(input, 'value', { get: () => iso, set: (v) => { iso = v || ''; show(iso); }, configurable: true });
+  input.setDateOnly = (on) => { dateOnly = !!on; show(iso); input.placeholder = dateOnly ? 'dd/mm/yyyy' : { datetime: 'dd/mm/yyyy hh:mm', date: 'dd/mm/yyyy', time: 'hh:mm' }[mode]; };
   input.classList.add('dtp-input');
   input.readOnly = true;
   input.autocomplete = 'off';
@@ -295,7 +320,7 @@ export function dateTimeBox(input, opts = {}) {
               const p = parts();
               commit(join(ds, p.hh, p.mm));
               view = ds.slice(0, 7);
-              if (mode === 'date') close(); else render();
+              if (mode === 'date' || dateOnly) close(); else render();
             },
           }, String(d.getDate()));
         })),
@@ -324,9 +349,10 @@ export function dateTimeBox(input, opts = {}) {
     const foot = h('div', 'dtp-time',
       clearable && h('button', { type: 'button', class: 'btn small', onclick: () => { commit(''); close(); } }, 'Clear'),
       h('span'),
-      mode !== 'date' && h('button', { type: 'button', class: 'btn small primary', onclick: close }, 'Done'));
-    pop.replaceChildren(...(hasDate ? calendar() : []), ...(hasTime ? clock() : []), foot);
-    pop.classList.toggle('dtp-wide', hasDate && hasTime);
+      mode !== 'date' && !dateOnly && h('button', { type: 'button', class: 'btn small primary', onclick: close }, 'Done'));
+    const showTime = hasTime && !dateOnly;
+    pop.replaceChildren(...(hasDate ? calendar() : []), ...(showTime ? clock() : []), foot);
+    pop.classList.toggle('dtp-wide', hasDate && showTime);
   };
 
   const place = () => {

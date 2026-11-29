@@ -1,6 +1,6 @@
 import { fmtDate, fmtMoney, sortFlights } from '/calc.js';
 import {
-  S, api, app, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, modal, optionsOf, planeReg, pounds, toast,
+  allDayToggle, S, api, app, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, modal, optionsOf, planeReg, pounds, toast,
 } from './common.js';
 
 const TABS = [
@@ -194,18 +194,20 @@ function maintenanceDialog(planeId, m) {
   });
 }
 
-function blockDialog(planeId) {
+function blockDialog(planeId, b = null) {
   const f = form([
-    { key: 'start', label: 'Unavailable from', type: 'datetime', minuteStep: 15, span: 2 },
-    { key: 'end', label: 'Until', type: 'datetime', minuteStep: 15, span: 2 },
-    { key: 'reason', label: 'Reason', span: 4, placeholder: 'e.g. Annual, away for repair' },
+    { key: 'start', label: 'Unavailable from', type: 'datetime', minuteStep: 15, value: b?.start ?? '', span: 2 },
+    { key: 'end', label: 'Until', type: 'datetime', minuteStep: 15, value: b?.end ?? '', span: 2 },
+    { key: 'allDay', label: 'All day (whole days, midnight to midnight)', type: 'checkbox', value: false, span: 4 },
+    { key: 'reason', label: 'Reason', value: b?.reason ?? '', span: 4, placeholder: 'e.g. Annual, away for repair' },
   ]);
+  allDayToggle(f.inputs.start, f.inputs.end, f.inputs.allDay);
   modal({
-    title: 'Mark aircraft unavailable', body: h('div', 'stack', f.el, h('p', { class: 'note' }, 'Nobody can book across this period. Bookings already made are kept; you will be told how many overlap.')),
+    title: b ? 'Edit unavailable period' : 'Mark aircraft unavailable', body: h('div', 'stack', f.el, h('p', { class: 'note' }, 'Nobody can book across this period. Bookings already made are kept; you will be told how many overlap.')),
     actions: [cancelAction, {
       label: 'Save', kind: 'primary',
       onClick: async () => {
-        const res = await api('/api/admin/planes/' + planeId + '/blocks', 'POST', f.values());
+        const res = await (b ? api('/api/admin/blocks/' + b.id, 'PUT', f.values()) : api('/api/admin/planes/' + planeId + '/blocks', 'POST', f.values()));
         toast(res.affectedBookings ? `Saved. ${res.affectedBookings} existing booking(s) overlap this period; check the calendar.` : 'Saved.', !!res.affectedBookings);
         await app.rerender();
       },
@@ -273,7 +275,7 @@ async function aircraft(box) {
   box.append(h('section', 'panel',
     h('div', 'bar', h('h2', { class: 'grow' }, 'Unavailable periods'), saveBtn('Add period', () => blockDialog(p.id))),
     table(['From', 'Until', 'Reason', ''], upcoming.map((b) => row(fmtDateTime(b.start), fmtDateTime(b.end), b.reason || '–',
-      act(btn('Remove', () => confirmDialog('Remove this period?', fmtDateTime(b.start) + ' to ' + fmtDateTime(b.end), 'Remove', async () => { await api('/api/admin/blocks/' + b.id, 'DELETE'); await done('Removed.'); }), 'danger')))),
+      act(btn('Edit', () => blockDialog(p.id, b)), btn('Remove', () => confirmDialog('Remove this period?', fmtDateTime(b.start) + ' to ' + fmtDateTime(b.end), 'Remove', async () => { await api('/api/admin/blocks/' + b.id, 'DELETE'); await done('Removed.'); }), 'danger')))),
     'No upcoming unavailable periods.')));
 }
 
