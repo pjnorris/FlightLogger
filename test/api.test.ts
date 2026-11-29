@@ -351,8 +351,16 @@ test('SMTP settings never return the password, and a blank password keeps the ol
   assert.equal(put.json.config.passSet, true);
   assert.ok(store.kv('smtp.pass')!.startsWith('enc:'));
   const before = store.kv('smtp.pass');
-  await call(app, 'PUT', '/api/admin/smtp', { host: 'smtp.club.test', port: 465, secure: true, user: 'u', pass: '', from: 'Log <log@club.test>' }, adminCookie);
+  await call(app, 'PUT', '/api/admin/smtp', { host: 'smtp.club.test', port: 465, security: 'tls', verifyCert: false, user: 'u', pass: '', from: 'Log <log@club.test>' }, adminCookie);
   assert.equal(store.kv('smtp.pass'), before);
+  const got = await call(app, 'GET', '/api/admin/smtp', undefined, adminCookie);
+  assert.equal(got.json.config.security, 'tls');
+  assert.equal(got.json.config.verifyCert, false);
+  const bad = await call(app, 'PUT', '/api/admin/smtp', { host: 'smtp.club.test', port: 587, security: 'ssl3', from: 'Log <log@club.test>' }, adminCookie);
+  assert.equal(bad.res.status, 400);
+  // The old boolean still works for older clients.
+  await call(app, 'PUT', '/api/admin/smtp', { host: 'smtp.club.test', port: 587, secure: false, from: 'Log <log@club.test>' }, adminCookie);
+  assert.equal(store.kv('smtp.security'), 'starttls');
 });
 
 test('CSV import previews, skips duplicates and reports bad rows', async () => {

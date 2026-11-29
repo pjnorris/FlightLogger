@@ -190,7 +190,9 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     if (!String(b.host ?? '').trim()) throw new ValidationError('Enter the SMTP host.');
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ValidationError('Enter a valid port.');
     if (!String(b.from ?? '').trim()) throw new ValidationError('Enter the From address, for example "Flight log <log@example.com>".');
-    mailer.save({ host: String(b.host), port, secure: !!b.secure, user: String(b.user ?? ''), from: String(b.from), pass: typeof b.pass === 'string' ? b.pass : '' });
+    const security = b.security ?? (b.secure ? 'tls' : 'starttls');
+    if (security !== 'starttls' && security !== 'tls' && security !== 'none') throw new ValidationError('Choose STARTTLS, SSL/TLS or None for the connection security.');
+    mailer.save({ host: String(b.host), port, security, verifyCert: b.verifyCert !== false, user: String(b.user ?? ''), from: String(b.from), pass: typeof b.pass === 'string' ? b.pass : '' });
     return c.json({ config: mailer.config(), configured: mailer.configured() });
   });
   app.post('/api/admin/smtp/test', async (c) => {

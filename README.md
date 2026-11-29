@@ -83,7 +83,7 @@ Most settings are in the app. Environment variables are for what must exist befo
 
 * **Users**: add people and send their invitation, see who is Pending, Registered or Revoked (with contact number and licence number), edit names, emails and roles, set a new password for a registered person, revoke or restore access, remove or delete.
 * **Aircraft**: add, edit, deactivate or delete aircraft (registration, type, hourly rate, landing fee, home airfield). Maintenance items per aircraft with a due date, a due tacho or both; they show as overdue or due soon (30 days or 10 hours) here and as a banner on the calendar. Unavailable periods block bookings; you are told how many existing bookings overlap.
-* **Email**: SMTP host, port, TLS, user, password, From address, and a test email to yourself.
+* **Email**: SMTP host, port, connection security (STARTTLS, SSL/TLS or none), whether to check the server certificate, user, password, From address, and a test email to yourself.
 * **Import / export**: CSV export with filters, and CSV import with a preview.
 * **Backup**: list, download, create and restore database backups (restore from the list, or upload a downloaded file).
 * **General**: public address (for the links in emails).

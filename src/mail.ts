@@ -2,7 +2,8 @@ import nodemailer from 'nodemailer';
 import { decrypt, encrypt } from './auth.ts';
 import type { Store } from './db.ts';
 
-export interface SmtpConfig { host: string; port: number; secure: boolean; user: string; from: string; passSet: boolean }
+export type SmtpSecurity = 'starttls' | 'tls' | 'none';
+export interface SmtpConfig { host: string; port: number; security: SmtpSecurity; secure: boolean; verifyCert: boolean; user: string; from: string; passSet: boolean }
 
 export class MailError extends Error {}
 
@@ -13,14 +14,19 @@ export class Mailer {
 
   config(): SmtpConfig {
     const k = (n: string) => this.store.kv('smtp.' + n) ?? '';
-    return { host: k('host'), port: Number(k('port') || 587), secure: k('secure') === '1', user: k('user'), from: k('from'), passSet: !!k('pass') };
+    // Older installs only stored a "secure" flag: 1 meant TLS from the start, 0 meant STARTTLS.
+    const stored = k('security');
+    const security: SmtpSecurity = stored === 'tls' || stored === 'none' || stored === 'starttls' ? stored : k('secure') === '1' ? 'tls' : 'starttls';
+    return { host: k('host'), port: Number(k('port') || 587), security, secure: security === 'tls', verifyCert: k('verify_cert') !== '0', user: k('user'), from: k('from'), passSet: !!k('pass') };
   }
 
   /** An empty `pass` keeps the stored password. */
-  save(c: { host: string; port: number; secure: boolean; user: string; from: string; pass?: string }) {
+  save(c: { host: string; port: number; security: SmtpSecurity; verifyCert: boolean; user: string; from: string; pass?: string }) {
     this.store.setKv('smtp.host', c.host.trim());
     this.store.setKv('smtp.port', String(c.port));
-    this.store.setKv('smtp.secure', c.secure ? '1' : '0');
+    this.store.setKv('smtp.security', c.security);
+    this.store.setKv('smtp.secure', c.security === 'tls' ? '1' : '0');
+    this.store.setKv('smtp.verify_cert', c.verifyCert ? '1' : '0');
     this.store.setKv('smtp.user', c.user.trim());
     this.store.setKv('smtp.from', c.from.trim());
     if (c.pass) this.store.setKv('smtp.pass', encrypt(this.secret, c.pass));
@@ -36,7 +42,9 @@ export class Mailer {
     if (!c.host || !c.from) throw new MailError('Email is not set up. Add the SMTP settings first.');
     const pass = this.store.kv('smtp.pass');
     const transport = nodemailer.createTransport({
-      host: c.host, port: c.port, secure: c.secure,
+      host: c.host, port: c.port, secure: c.security === 'tls',
+      requireTLS: c.security === 'starttls', ignoreTLS: c.security === 'none',
+      tls: { rejectUnauthorized: c.verifyCert },
       auth: c.user ? { user: c.user, pass: pass ? decrypt(this.secret, pass) : '' } : undefined,
       connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
     });

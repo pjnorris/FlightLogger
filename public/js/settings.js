@@ -283,7 +283,8 @@ async function email(box) {
   const f = form([
     { key: 'host', label: 'SMTP host', value: config.host, span: 2, placeholder: 'smtp.example.com' },
     { key: 'port', label: 'Port', type: 'number', value: config.port, span: 1 },
-    { key: 'secure', label: 'Use TLS from the start (port 465)', type: 'checkbox', value: config.secure, span: 1 },
+    { key: 'security', label: 'Connection security', type: 'select', value: config.security, span: 2, options: [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'SSL/TLS (usually port 465)'], ['none', 'None (not encrypted, port 25)']] },
+    { key: 'verifyCert', label: 'Check the server certificate', type: 'checkbox', value: config.verifyCert, span: 2 },
     { key: 'user', label: 'Username', value: config.user, span: 2, autocomplete: 'off' },
     { key: 'pass', label: 'Password', type: 'password', value: '', span: 2, autocomplete: 'new-password', placeholder: config.passSet ? 'Saved. Leave blank to keep.' : '' },
     { key: 'from', label: 'From address', value: config.from, span: 4, placeholder: 'Flight log <log@example.com>' },
@@ -291,7 +292,7 @@ async function email(box) {
   const msg = h('div', 'err');
   box.append(h('section', 'panel',
     h('h2', null, 'Email (SMTP)'),
-    h('p', { class: 'note' }, 'Used to send invitations and password reset links. Port 587 normally uses STARTTLS (leave the box unticked); port 465 uses TLS from the start. The password is stored encrypted and is never shown again.'),
+    h('p', { class: 'note' }, 'Used to send invitations and password reset links. Connection security: STARTTLS (port 587) starts plain and upgrades to TLS; SSL/TLS (port 465) is encrypted from the first byte; None sends everything unencrypted. Untick the certificate check only for a server with a self-signed certificate. The password is stored encrypted and is never shown again.'),
     h('p', null, h('span', { class: 'pill ' + (configured ? 'ok' : 'warn') }, configured ? 'Email is set up' : 'Not set up. Registration is unavailable until it is.')),
     f.el, msg,
     h('div', 'bar',
