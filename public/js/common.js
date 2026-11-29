@@ -110,6 +110,11 @@ export function monthLabel(key) {
   return new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 }
 export const fmtDateTime = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)} ${s.slice(11, 16)}` : '–');
+/** A start and end as text. Whole days (00:00 to 23:59) show as dates only: ["01/11/2026", "29/11/2026"]. */
+export function fmtRange(start, end) {
+  const whole = !!start && !!end && start.slice(11, 16) === '00:00' && end.slice(11, 16) === '23:59';
+  return whole ? [fmtDateTime(start).slice(0, 10), fmtDateTime(end).slice(0, 10)] : [fmtDateTime(start), fmtDateTime(end)];
+}
 
 /* ---------- feedback ---------- */
 let toastTimer;

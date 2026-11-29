@@ -1,6 +1,6 @@
 import { fmtDate, fmtMoney, sortFlights } from '/calc.js';
 import {
-  allDayToggle, S, api, app, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, modal, optionsOf, planeReg, pounds, toast,
+  allDayToggle, S, api, app, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, fmtRange, form, h, modal, optionsOf, planeReg, pounds, toast,
 } from './common.js';
 
 const TABS = [
@@ -274,8 +274,8 @@ async function aircraft(box) {
 
   box.append(h('section', 'panel',
     h('div', 'bar', h('h2', { class: 'grow' }, 'Unavailable periods'), saveBtn('Add period', () => blockDialog(p.id))),
-    table(['From', 'Until', 'Reason', ''], upcoming.map((b) => row(fmtDateTime(b.start), fmtDateTime(b.end), b.reason || '–',
-      act(btn('Edit', () => blockDialog(p.id, b)), btn('Remove', () => confirmDialog('Remove this period?', fmtDateTime(b.start) + ' to ' + fmtDateTime(b.end), 'Remove', async () => { await api('/api/admin/blocks/' + b.id, 'DELETE'); await done('Removed.'); }), 'danger')))),
+    table(['From', 'Until', 'Reason', ''], upcoming.map((b) => row(fmtRange(b.start, b.end)[0], fmtRange(b.start, b.end)[1], b.reason || '–',
+      act(btn('Edit', () => blockDialog(p.id, b)), btn('Remove', () => confirmDialog('Remove this period?', fmtRange(b.start, b.end).join(' to '), 'Remove', async () => { await api('/api/admin/blocks/' + b.id, 'DELETE'); await done('Removed.'); }), 'danger')))),
     'No upcoming unavailable periods.')));
 }
 
