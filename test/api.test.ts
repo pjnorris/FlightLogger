@@ -812,3 +812,127 @@ test('restore: inspect, upload, restore from a backup, safety copy, and the sign
 
   assert.equal((await call(real, 'POST', '/api/admin/backups/restore', { name, confirm: 'RESTORE' })).res.status, 401);
 });
+
+test('feedback: anyone signed in can send it, the server records their name and the time, only admins can read it', async () => {
+  const { app, store } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const patCookie = pat.cookie;
+
+  assert.equal((await call(app, 'POST', '/api/feedback', { category: 'idea', message: 'Email me before a booking' })).res.status, 401);
+  // A name or time in the body is ignored: the server uses the signed-in person and its own clock.
+  const ok = await call(app, 'POST', '/api/feedback', { category: 'idea', message: '  Email me before a booking  ', userName: 'Someone Else', createdAt: '1999-01-01T00:00' }, patCookie);
+  assert.equal(ok.res.status, 201);
+  assert.equal(ok.json.feedback.userName, 'Pat Pilot');
+  assert.equal(ok.json.feedback.message, 'Email me before a booking');
+  assert.match(ok.json.feedback.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  assert.notEqual(ok.json.feedback.createdAt, '1999-01-01T00:00');
+
+  for (const bad of [{ category: 'nonsense', message: 'hello there' }, { category: 'bug', message: '  ' }, { category: 'bug', message: 'x'.repeat(2001) }, { message: 'no category' }]) {
+    assert.equal((await call(app, 'POST', '/api/feedback', bad, patCookie)).res.status, 400);
+  }
+
+  await call(app, 'POST', '/api/feedback', { category: 'bug', message: 'The picker is slow' }, adminCookie);
+  assert.equal((await call(app, 'GET', '/api/admin/feedback', undefined, patCookie)).res.status, 403);
+  const list = await call(app, 'GET', '/api/admin/feedback', undefined, adminCookie);
+  assert.equal(list.res.status, 200);
+  assert.deepEqual(list.json.feedback.map((f: any) => f.message), ['The picker is slow', 'Email me before a booking']);
+  // The name is kept as written when the person is deleted.
+  store.updateUser(pat.id, { status: 'disabled' });
+  assert.equal(store.listFeedback().find((f) => f.message.startsWith('Email'))!.userName, 'Pat Pilot');
+});
+
+// A 1x1 PNG.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+test('feedback screenshots: kept with the feedback, shown to admins only, checked by their bytes', async () => {
+  const { app, store } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+
+  const ok = await call(app, 'POST', '/api/feedback', { category: 'bug', message: 'See the picture', images: [{ name: 'shot.png', data: PNG }] }, pat.cookie);
+  assert.equal(ok.res.status, 201, ok.text);
+  assert.equal(ok.json.feedback.images.length, 1);
+  const imgId = ok.json.feedback.images[0].id;
+
+  const get = (id: string, cookie?: string) => app.request('/api/admin/feedback/images/' + id, { headers: cookie ? { cookie } : {} });
+  assert.equal((await get(imgId, pat.cookie)).status, 403);
+  assert.equal((await get(imgId)).status, 401);
+  const res = await get(imgId, adminCookie);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(Buffer.from(await res.arrayBuffer()).toString('base64'), PNG);
+  assert.equal((await get('nope', adminCookie)).status, 404);
+  const listed = (await call(app, 'GET', '/api/admin/feedback', undefined, adminCookie)).json.feedback[0];
+  assert.deepEqual(listed.images.map((i: any) => i.name), ['shot.png']);
+  assert.equal(JSON.stringify(listed).includes(PNG), false, 'the list carries no image data');
+
+  const send = (images: unknown) => call(app, 'POST', '/api/feedback', { category: 'bug', message: 'x y z', images }, pat.cookie);
+  // Not a picture, whatever it is called or claims to be.
+  assert.equal((await send([{ name: 'a.png', data: Buffer.from('<svg onload=alert(1)>').toString('base64') }])).res.status, 400);
+  assert.equal((await send([{ name: 'a.png', data: 'not base64!!' }])).res.status, 400);
+  assert.equal((await send(Array(4).fill({ name: 'a.png', data: PNG }))).res.status, 400);
+  const big = Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.alloc(4 * 1024 * 1024)]).toString('base64');
+  assert.equal((await send([{ name: 'big.png', data: big }])).res.status, 400);
+  assert.equal(store.listFeedback().length, 1, 'refused feedback leaves nothing behind');
+
+  // Deleting the feedback deletes its pictures.
+  assert.equal((await call(app, 'DELETE', '/api/admin/feedback/' + listed.id, undefined, adminCookie)).res.status, 200);
+  assert.equal((await get(imgId, adminCookie)).status, 404);
+});
+
+test('feedback: an admin can acknowledge, un-acknowledge, edit and delete it; nobody else can', async () => {
+  const { app, store } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const sent = await call(app, 'POST', '/api/feedback', { category: 'idea', message: 'Add reminders' }, pat.cookie);
+  const id = sent.json.feedback.id;
+  assert.equal(store.getFeedback(id)!.acknowledgedAt, null);
+
+  for (const [m, path, body] of [['POST', `/api/admin/feedback/${id}/acknowledge`, {}], ['PUT', `/api/admin/feedback/${id}`, { category: 'bug', message: 'changed' }], ['DELETE', `/api/admin/feedback/${id}`, undefined]] as const) {
+    assert.equal((await call(app, m, path, body, pat.cookie)).res.status, 403, m);
+  }
+  assert.equal(store.getFeedback(id)!.message, 'Add reminders');
+
+  const ack = await call(app, 'POST', `/api/admin/feedback/${id}/acknowledge`, { acknowledged: true }, adminCookie);
+  assert.equal(ack.json.feedback.acknowledgedBy, 'Administrator');
+  assert.match(ack.json.feedback.acknowledgedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  const un = await call(app, 'POST', `/api/admin/feedback/${id}/acknowledge`, { acknowledged: false }, adminCookie);
+  assert.equal(un.json.feedback.acknowledgedAt, null);
+
+  const ed = await call(app, 'PUT', `/api/admin/feedback/${id}`, { category: 'bug', message: 'Add booking reminders' }, adminCookie);
+  assert.equal(ed.res.status, 200);
+  assert.equal(ed.json.feedback.category, 'bug');
+  assert.equal(ed.json.feedback.message, 'Add booking reminders');
+  assert.ok(ed.json.feedback.editedAt);
+  assert.equal(ed.json.feedback.userName, 'Pat Pilot', 'the sender is not changed by an edit');
+  assert.equal((await call(app, 'PUT', `/api/admin/feedback/${id}`, { category: 'bug', message: '' }, adminCookie)).res.status, 400);
+
+  assert.equal((await call(app, 'DELETE', `/api/admin/feedback/${id}`, undefined, adminCookie)).res.status, 200);
+  assert.equal(store.getFeedback(id), null);
+  assert.equal((await call(app, 'DELETE', `/api/admin/feedback/${id}`, undefined, adminCookie)).res.status, 404);
+});
+
+test('about box: anyone signed in can read it, only an admin can change the creator and biography', async () => {
+  const { app } = setup();
+  assert.equal((await call(app, 'GET', '/api/about')).res.status, 401);
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const first = await call(app, 'GET', '/api/about', undefined, pat.cookie);
+  assert.equal(first.res.status, 200);
+  assert.equal(first.json.created, '2026-11-26');
+  assert.ok(first.json.creator && first.json.bio);
+
+  assert.equal((await call(app, 'PUT', '/api/admin/general', { baseUrl: '', aboutCreator: 'Someone', aboutBio: 'x' }, pat.cookie)).res.status, 403);
+  const put = await call(app, 'PUT', '/api/admin/general', { baseUrl: '', aboutCreator: 'Sam Hill', aboutBio: 'Pilot and tinkerer.\nBuilt this at home.' }, adminCookie);
+  assert.equal(put.res.status, 200, put.text);
+  const now = (await call(app, 'GET', '/api/about', undefined, pat.cookie)).json;
+  assert.equal(now.creator, 'Sam Hill');
+  assert.equal(now.bio, 'Pilot and tinkerer.\nBuilt this at home.');
+  assert.equal((await call(app, 'PUT', '/api/admin/general', { baseUrl: '', aboutCreator: '  ', aboutBio: 'x' }, adminCookie)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/general', { baseUrl: '', aboutCreator: 'Sam', aboutBio: 'x'.repeat(1001) }, adminCookie)).res.status, 400);
+  // Saving the public address alone leaves the About text as it was.
+  await call(app, 'PUT', '/api/admin/general', { baseUrl: 'https://flights.example.com' }, adminCookie);
+  assert.equal((await call(app, 'GET', '/api/about', undefined, pat.cookie)).json.creator, 'Sam Hill');
+});

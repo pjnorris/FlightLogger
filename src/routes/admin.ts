@@ -10,14 +10,49 @@ import { exportBookingsCsv, exportCsv, exportPlanesCsv, exportSettingsCsv } from
 import { HttpError, baseUrl, publicUser, requireAdmin, type Ctx, type Env } from '../ctx.ts';
 import { ImportBlocked, currentSettings, runImport } from '../importAll.ts';
 import { MailError } from '../mail.ts';
+import { aboutText } from './data.ts';
 import {
   ValidationError, parseEmail, parseMaintenance, parseName, parsePlane, parseRange, parseService,
+  parseFeedback,
 } from '../validate.ts';
 
 /** Everything under /api/admin. Every route here requires an administrator. */
 export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
   const { store, mailer } = ctx;
   app.use('/api/admin/*', requireAdmin);
+
+  /* ---------- feedback ---------- */
+  const localNow = () => {
+    const d = new Date(), p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  app.get('/api/admin/feedback', (c) => c.json({ feedback: store.listFeedback() }));
+  app.get('/api/admin/feedback/images/:id', (c) => {
+    const im = store.getFeedbackImage(c.req.param('id'));
+    if (!im) return c.json({ error: 'Image not found.' }, 404);
+    // The type was checked from the bytes when it was uploaded. nosniff and a sandbox stop it being run as anything else.
+    c.header('Content-Type', im.mime);
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Content-Security-Policy', "default-src 'none'; sandbox");
+    c.header('Cache-Control', 'private, max-age=86400');
+    return c.body(im.data as unknown as ArrayBuffer);
+  });
+  app.put('/api/admin/feedback/:id', async (c) => {
+    if (!store.getFeedback(c.req.param('id'))) return c.json({ error: 'Feedback not found.' }, 404);
+    store.updateFeedback(c.req.param('id'), { ...parseFeedback(await c.req.json()), editedAt: localNow() });
+    return c.json({ feedback: store.getFeedback(c.req.param('id')) });
+  });
+  app.post('/api/admin/feedback/:id/acknowledge', async (c) => {
+    if (!store.getFeedback(c.req.param('id'))) return c.json({ error: 'Feedback not found.' }, 404);
+    const on = (await c.req.json()).acknowledged !== false;
+    store.setFeedbackAcknowledged(c.req.param('id'), on ? c.get('user').name : null, on ? localNow() : null);
+    return c.json({ feedback: store.getFeedback(c.req.param('id')) });
+  });
+  app.delete('/api/admin/feedback/:id', (c) => {
+    if (!store.getFeedback(c.req.param('id'))) return c.json({ error: 'Feedback not found.' }, 404);
+    store.deleteFeedback(c.req.param('id'));
+    return c.json({ ok: true });
+  });
 
   /* ---------- users ---------- */
   app.get('/api/admin/users', (c) =>
@@ -182,12 +217,18 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
 
   /* ---------- general and email ---------- */
   app.get('/api/admin/general', (c) =>
-    c.json({ baseUrl: store.kv('base_url') ?? '', detectedBaseUrl: new URL(c.req.url).origin }));
+    c.json({ baseUrl: store.kv('base_url') ?? '', detectedBaseUrl: new URL(c.req.url).origin, ...aboutText(store) }));
   app.put('/api/admin/general', async (c) => {
     const body = await c.req.json();
     const url = typeof body.baseUrl === 'string' ? body.baseUrl.trim().replace(/\/+$/, '') : '';
     if (url && !/^https?:\/\/[^\s/]+/.test(url)) throw new ValidationError('The base URL must start with http:// or https://.');
+    const creator = typeof body.aboutCreator === 'string' ? body.aboutCreator.trim() : undefined;
+    const bio = typeof body.aboutBio === 'string' ? body.aboutBio.trim() : undefined;
+    if (creator !== undefined && (!creator || creator.length > 80)) throw new ValidationError('Enter the creator\'s name for the About box (up to 80 characters).');
+    if (bio !== undefined && bio.length > 1000) throw new ValidationError('Keep the biography under 1000 characters.');
     store.setKv('base_url', url);
+    if (creator !== undefined) store.setKv('about.creator', creator);
+    if (bio !== undefined) store.setKv('about.bio', bio);
     return c.json({ ok: true });
   });
 

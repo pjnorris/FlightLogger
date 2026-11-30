@@ -140,3 +140,46 @@ export function parseBooking(body: any): { planeId: string; userId: string; star
   if (!planeId) throw new ValidationError('Choose an aircraft.');
   return { planeId, userId: str(body?.userId, 60), ...parseRange(body, 'booking'), notes: str(body?.notes, 500), kind: body?.kind === 'maintenance' ? 'maintenance' : 'booking', instructorId: str(body?.instructorId, 60) };
 }
+
+/** What a piece of feedback is about. The labels are in public/js/feedback.js and must match. */
+export const FEEDBACK_CATEGORIES = ['bug', 'idea', 'easier', 'confusing', 'praise', 'other'] as const;
+
+export function parseFeedback(body: any): { category: string; message: string } {
+  const category = str(body?.category, 20);
+  if (!(FEEDBACK_CATEGORIES as readonly string[]).includes(category)) throw new ValidationError('Choose what your feedback is about.');
+  const message = typeof body?.message === 'string' ? body.message.trim() : '';
+  if (message.length < 3) throw new ValidationError('Write your feedback.');
+  if (message.length > 2000) throw new ValidationError('Please keep feedback under 2000 characters.');
+  return { category, message };
+}
+
+export const MAX_FEEDBACK_IMAGES = 3;
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+/** The kind of picture from its first bytes, never from what the browser says. SVG is refused because it can carry script. */
+export function imageType(b: Uint8Array): string | null {
+  const at = (i: number, ...v: number[]) => v.every((x, k) => b[i + k] === x);
+  if (b.length > 12 && at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+  if (b.length > 3 && at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (b.length > 6 && at(0, 0x47, 0x49, 0x46, 0x38)) return 'image/gif';
+  if (b.length > 12 && at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+  return null;
+}
+
+/** Screenshots sent as base64 in the JSON body: up to three, 4 MB each, PNG, JPEG, GIF or WebP. */
+export function parseFeedbackImages(body: any): { name: string; mime: string; data: Uint8Array }[] {
+  const list = body?.images;
+  if (list == null) return [];
+  if (!Array.isArray(list)) throw new ValidationError('The screenshots could not be read.');
+  if (list.length > MAX_FEEDBACK_IMAGES) throw new ValidationError(`You can attach up to ${MAX_FEEDBACK_IMAGES} screenshots.`);
+  return list.map((x: any) => {
+    const name = (str(x?.name, 80).replace(/[^\w.\- ]+/g, '') || 'screenshot');
+    const text = typeof x?.data === 'string' ? x.data : '';
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text)) throw new ValidationError(`"${name}" could not be read as an image.`);
+    const data = new Uint8Array(Buffer.from(text, 'base64'));
+    if (data.byteLength > MAX_IMAGE_BYTES) throw new ValidationError(`"${name}" is larger than 4 MB. Use a smaller screenshot.`);
+    const mime = imageType(data);
+    if (!mime) throw new ValidationError(`"${name}" is not a PNG, JPEG, GIF or WebP image.`);
+    return { name, mime, data };
+  });
+}

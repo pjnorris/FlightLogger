@@ -65,7 +65,7 @@ async function oldDatabase(): Promise<string> {
   const path = join(mkdtempSync(join(tmpdir(), 'fl-mig-')), 'old.db');
   const old = new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys = ON; CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY)');
-  const before = MIGRATIONS.length - 1;
+  const before = 10; // everything before the invite-only users table (migration 11)
   for (let v = 0; v < before; v++) { old.exec(MIGRATIONS[v]!); old.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(v + 1); }
   const user = (id: string, email: string, status: string, role = 'user') =>
     old.prepare("INSERT INTO users (id, email, name, password_hash, role, status, created_at, instructor) VALUES (?,?,?,?,?,?,'2026-01-02T03:04:05.000Z',1)").run(id, email, 'Name ' + id, 'hash', role, status);

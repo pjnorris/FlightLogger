@@ -149,6 +149,29 @@ export const MIGRATIONS: string[] = [
      FROM users;
    DROP TABLE users;
    ALTER TABLE users_new RENAME TO users;`,
+  // Feedback from users. The name is kept as written so the entry still reads right if the person is deleted.
+  `CREATE TABLE feedback (
+     id TEXT PRIMARY KEY,
+     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+     user_name TEXT NOT NULL,
+     category TEXT NOT NULL,
+     message TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX feedback_created ON feedback (created_at);`,
+  // Feedback can be acknowledged and edited by an administrator, and can carry screenshots (kept in the database so a backup holds them).
+  `ALTER TABLE feedback ADD COLUMN acknowledged_at TEXT;
+   ALTER TABLE feedback ADD COLUMN acknowledged_by TEXT;
+   ALTER TABLE feedback ADD COLUMN edited_at TEXT;
+   CREATE TABLE feedback_images (
+     id TEXT PRIMARY KEY,
+     feedback_id TEXT NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     mime TEXT NOT NULL,
+     size INTEGER NOT NULL,
+     data BLOB NOT NULL
+   );
+   CREATE INDEX feedback_images_fb ON feedback_images (feedback_id);`,
 ];
 
 
@@ -208,6 +231,8 @@ export interface Maintenance {
   notes: string;
   doneAt: string | null;
 }
+export interface FeedbackImage { id: string; name: string; mime: string; size: number }
+export interface Feedback { id: string; userId: string | null; userName: string; category: string; message: string; createdAt: string; acknowledgedAt: string | null; acknowledgedBy: string | null; editedAt: string | null; images: FeedbackImage[] }
 export interface Block { id: string; planeId: string; start: string; end: string; reason: string }
 export interface Booking { id: string; planeId: string; userId: string; start: string; end: string; notes: string; kind: 'booking' | 'maintenance'; instructorId: string | null }
 
@@ -480,6 +505,44 @@ export class Store {
   saveBlock(b: Block) {
     this.db.prepare(`INSERT INTO plane_blocks (id, plane_id, start_at, end_at, reason) VALUES (?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET start_at=excluded.start_at, end_at=excluded.end_at, reason=excluded.reason`).run(b.id, b.planeId, b.start, b.end, b.reason);
+  }
+  insertFeedback(f: { id: string; userId: string | null; userName: string; category: string; message: string; createdAt: string }, images: { id: string; name: string; mime: string; data: Uint8Array }[] = []) {
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('INSERT INTO feedback (id, user_id, user_name, category, message, created_at) VALUES (?,?,?,?,?,?)').run(f.id, f.userId, f.userName, f.category, f.message, f.createdAt);
+      for (const im of images) this.db.prepare('INSERT INTO feedback_images (id, feedback_id, name, mime, size, data) VALUES (?,?,?,?,?,?)').run(im.id, f.id, im.name, im.mime, im.data.byteLength, im.data);
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  private feedbackFrom(r: any, images: FeedbackImage[]): Feedback {
+    return { id: r.id, userId: r.user_id, userName: r.user_name, category: r.category, message: r.message, createdAt: r.created_at,
+      acknowledgedAt: r.acknowledged_at, acknowledgedBy: r.acknowledged_by, editedAt: r.edited_at, images };
+  }
+  listFeedback(): Feedback[] {
+    const imgs = new Map<string, FeedbackImage[]>();
+    for (const r of this.db.prepare('SELECT id, feedback_id, name, mime, size FROM feedback_images ORDER BY rowid').all() as any[]) {
+      const list = imgs.get(r.feedback_id) ?? [];
+      list.push({ id: r.id, name: r.name, mime: r.mime, size: r.size });
+      imgs.set(r.feedback_id, list);
+    }
+    return (this.db.prepare('SELECT * FROM feedback ORDER BY created_at DESC, rowid DESC').all() as any[]).map((r) => this.feedbackFrom(r, imgs.get(r.id) ?? []));
+  }
+  getFeedback(id: string): Feedback | null {
+    const r = this.db.prepare('SELECT * FROM feedback WHERE id = ?').get(id);
+    if (!r) return null;
+    const imgs = (this.db.prepare('SELECT id, name, mime, size FROM feedback_images WHERE feedback_id = ? ORDER BY rowid').all(id) as any[]).map((x) => ({ id: x.id, name: x.name, mime: x.mime, size: x.size }));
+    return this.feedbackFrom(r, imgs);
+  }
+  updateFeedback(id: string, v: { category: string; message: string; editedAt: string }) {
+    this.db.prepare('UPDATE feedback SET category = ?, message = ?, edited_at = ? WHERE id = ?').run(v.category, v.message, v.editedAt, id);
+  }
+  setFeedbackAcknowledged(id: string, by: string | null, at: string | null) {
+    this.db.prepare('UPDATE feedback SET acknowledged_at = ?, acknowledged_by = ? WHERE id = ?').run(at, by, id);
+  }
+  deleteFeedback(id: string) { this.db.prepare('DELETE FROM feedback WHERE id = ?').run(id); } // its images go with it
+  getFeedbackImage(id: string): { mime: string; data: Uint8Array } | null {
+    const r = this.db.prepare('SELECT mime, data FROM feedback_images WHERE id = ?').get(id) as any;
+    return r ? { mime: r.mime, data: r.data } : null;
   }
   deleteBlock(id: string) { this.db.prepare('DELETE FROM plane_blocks WHERE id = ?').run(id); }
 

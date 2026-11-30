@@ -451,7 +451,11 @@ async function general(box) {
   const g = await api('/api/admin/general');
   const f = form([
     { key: 'baseUrl', label: 'Public address of this app', value: g.baseUrl, span: 4, placeholder: g.detectedBaseUrl, hint: 'Used for links in emails, e.g. https://flights.example.com. Blank uses the address you are browsing from now.' },
+    { key: 'aboutCreator', label: 'About box: created by', value: g.aboutCreator, span: 4 },
+    { key: 'aboutBio', label: 'About box: short biography', type: 'textarea', value: g.aboutBio, span: 4, hint: 'Shown when someone clicks the logo. Up to 1000 characters.' },
   ]);
+  f.inputs.aboutBio.rows = 5;
+  f.inputs.aboutBio.maxLength = 1000;
   const msg = h('div', 'err');
   box.append(h('section', 'panel', h('h2', null, 'General'), f.el, msg,
     h('div', 'bar', saveBtn('Save', async () => {

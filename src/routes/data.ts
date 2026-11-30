@@ -5,7 +5,14 @@ import { hashPassword, passwordProblem, verifyPassword } from '../auth.ts';
 import { HttpError, publicFlight, publicUser, type Ctx, type Env } from '../ctx.ts';
 import type { Flight } from '../calc.ts';
 import { sendResetLink } from '../accountMail.ts';
-import { ValidationError, parseBooking, parseFlight, parseLicence, parseName, parsePhone } from '../validate.ts';
+import { ValidationError, parseBooking, parseFeedback, parseFeedbackImages, parseFlight, parseLicence, parseName, parsePhone } from '../validate.ts';
+
+/** The "About" box: who made the app and a short biography. The creator and biography can be changed in Settings, General. */
+export const APP_CREATED = '2026-11-26';
+const DEFAULT_BIO = 'Paul built Flight Log to replace the Google Sheet he used to track what it costs to hire the club aircraft, G-ABCD: each flight, the charge from the tacho reading, landing fees, payments and the running balance. The application then expanded and became a complete application, and it is hosted on a cloud server.';
+export function aboutText(store: { kv(k: string): string | null }) {
+  return { aboutCreator: store.kv('about.creator') || 'Paul Norris', aboutBio: store.kv('about.bio') ?? DEFAULT_BIO };
+}
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -19,6 +26,11 @@ function monthBounds(month: string): { from: string; to: string } {
 export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
   const { store } = ctx;
 
+  app.get('/api/about', (c) => {
+    const t = aboutText(store);
+    return c.json({ created: APP_CREATED, creator: t.aboutCreator, bio: t.aboutBio });
+  });
+
   app.get('/api/me', (c) => c.json({ user: publicUser(c.get('user')) }));
 
   app.put('/api/me', async (c) => {
@@ -27,6 +39,18 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     // Everyone keeps their own details up to date.
     store.updateUser(u.id, { name: parseName(body.name), phone: parsePhone(body.phone), licenceNumber: parseLicence(body.licenceNumber) });
     return c.json({ user: publicUser(store.getUser(u.id)!) });
+  });
+
+  // Anyone signed in can send feedback. The name and the time come from the server, not the form.
+  app.post('/api/feedback', async (c) => {
+    const u = c.get('user');
+    const d = new Date(), p = (n: number) => String(n).padStart(2, '0');
+    const createdAt = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+    const body = await c.req.json();
+    const f = { id: randomUUID(), userId: u.id, userName: u.name, createdAt, ...parseFeedback(body) };
+    const images = parseFeedbackImages(body).map((im) => ({ id: randomUUID(), ...im }));
+    store.insertFeedback(f, images);
+    return c.json({ feedback: { ...f, images: images.map(({ id, name, mime, data }) => ({ id, name, mime, size: data.byteLength })) } }, 201);
   });
 
   // Ask for a password reset link to be emailed to yourself (the same link as "Forgot password" on the sign-in page).

@@ -386,3 +386,52 @@ h3.sub.first{margin-top:0}
 .dtp-hours .d:hover,.dtp-mins .d:hover{background:var(--tint)}
 .dtp-hours .d.on,.dtp-mins .d.on{background:var(--accent);color:var(--on-accent)}
 .dtp-time:has(> .btn:only-of-type){justify-content:flex-end}
+
+/* release notes: one line per day, one open at a time */
+.rn-list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.rn-day + .rn-day{border-top:1px solid var(--line)}
+.rn-day summary{display:flex;align-items:center;gap:14px;padding:11px 14px;cursor:pointer;list-style:none;font-weight:500}
+.rn-day summary::-webkit-details-marker{display:none}
+.rn-day summary::before{content:"›";color:var(--muted);transition:transform .15s;display:inline-block;width:10px}
+.rn-day[open] summary::before{transform:rotate(90deg)}
+.rn-day[open] summary{background:var(--surface)}
+.rn-date{font-family:var(--mono);min-width:96px}
+.rn-count{color:var(--muted);font-size:13px}
+.rn-body{padding:4px 16px 14px 38px;display:flex;flex-direction:column;gap:12px}
+.rn-part h3{font-family:var(--display);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;margin:8px 0 4px;color:var(--muted)}
+.rn-part h3.ok{color:var(--ok)}
+.rn-part h3.warn{color:var(--owe)}
+.rn-part ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
+
+/* feedback */
+.nav-feedback{width:100%;margin-bottom:8px}
+.fb-who{font-weight:500;min-width:120px}
+.fb-preview{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-weight:400}
+.fb-when{min-width:132px}
+.fb-message{margin:6px 0 0;white-space:pre-wrap;line-height:1.5}
+.rn-day summary .pill{margin-top:0;white-space:nowrap}
+@media (max-width:720px){.fb-row summary{flex-wrap:wrap}.fb-preview{flex-basis:100%}}
+.fb-thumbs{display:flex;flex-wrap:wrap;gap:10px}
+.fb-thumb{position:relative;margin:0;width:104px;display:flex;flex-direction:column;gap:4px}
+.fb-thumb img{display:block;width:104px;height:78px;object-fit:cover;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.fb-thumb figcaption{font-size:11px;line-height:1.3;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fb-thumb figcaption span{display:block}
+.fb-x{position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:15px;line-height:1;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center}
+.fb-x:hover{background:var(--owe);color:#fff;border-color:var(--owe)}
+.fb-shots{display:flex;flex-wrap:wrap;gap:10px}
+.fb-shots a{display:block;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.fb-shots img{display:block;max-width:min(100%,520px);max-height:360px;height:auto}
+.fb-clip{color:var(--muted);font-size:13px;white-space:nowrap}
+.rn-body .row-actions{justify-content:flex-start}
+
+/* about box, opened from the logo */
+#brand[role=button]{cursor:pointer}
+#brand[role=button]:hover{background:var(--tint)}
+.about{display:flex;flex-direction:column;gap:16px}
+.about-logo{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 0 4px}
+.about-logo .plate{font-size:30px;padding:8px 18px}
+.about-logo .brand-sub{margin:0;font-size:13px}
+.about-facts{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}
+.about-facts dt{color:var(--muted)}
+.about-facts dd{margin:0;font-weight:500}
+.about-bio{margin:0;line-height:1.55;white-space:pre-wrap}

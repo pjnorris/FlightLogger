@@ -86,7 +86,20 @@ Most settings are in the app. Environment variables are for what must exist befo
 * **Email**: SMTP host, port, connection security (STARTTLS, SSL/TLS or none), whether to check the server certificate, user, password, From address, and a test email to yourself.
 * **Import / export**: CSV export with filters, and CSV import with a preview.
 * **Backup**: list, download, create and restore database backups (restore from the list, or upload a downloaded file).
-* **General**: public address (for the links in emails).
+* **General**: public address (for the links in emails), and the creator name and short biography shown in the About box.
+
+
+## Release notes
+
+Administrators see **Release notes** in the left menu: one line per day, newest first, one open at a time, with what is new, what is fixed and features suggested for future releases (not chores or tests). They live in `public/js/release-notes.js`: add an entry at the top when you ship.
+
+## About box
+
+Clicking the logo at the top of the left menu opens an About box: the logo, the date the app was created, who created it, a short biography and a **Give feedback** button. Administrators set the creator and biography under Settings, General.
+
+## Feedback
+
+Everyone has a **Give feedback** button at the top of the left menu. The form shows their name and the date and time (the server records both itself), a drop-down for what it is about (not working, idea, easier, confusing, something I like, other) and a box for the feedback. Up to three screenshots (PNG, JPEG, GIF or WebP, 4 MB each) can be attached, by choosing files or pasting an image. They are checked by their contents, kept in the database (so backups hold them) and only administrators can see them. Administrators also get **Feedback** in the left menu: every entry, newest first, one line each, expandable one at a time like the release notes. Opening one shows the message and its screenshots, and lets the administrator **Acknowledge** it (and mark it as new again), **Edit** the type or text, or **Delete** it, which also deletes its screenshots.
 
 ## Backups, import and export
 
