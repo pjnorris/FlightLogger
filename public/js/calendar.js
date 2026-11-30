@@ -1,7 +1,7 @@
 import { sortFlights } from '/calc.js';
 import { dayLine } from './dayline.js';
 import {
-  allDayToggle, S, addMonth, api, app, activePlanes, activeUsers, defaultPlaneId, newDefaultPlane, cancelAction, confirmDialog, fmtDateTime, form, h, isAdmin, modal, monthLabel, monthNow,
+  allDayToggle, isPhone, S, addMonth, api, app, activePlanes, activeUsers, defaultPlaneId, newDefaultPlane, cancelAction, confirmDialog, fmtDateTime, form, h, isAdmin, modal, monthLabel, monthNow,
   optionsOf, planeReg, plane, todayISO, toast, userName,
 } from './common.js';
 
@@ -9,6 +9,7 @@ import {
 const KEY = 'fl.calendar';
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
 let month = /^\d{4}-\d{2}$/.test(saved.month) ? saved.month : monthNow();
+let selected = ''; // phone: the day shown under the month
 let planeId = typeof saved.planeId === 'string' ? saved.planeId : '';
 const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ month, planeId })); } catch { /* storage unavailable */ } };
 
@@ -69,13 +70,14 @@ export async function render(view) {
   const grid = h('div', { class: 'cal', role: 'grid', 'aria-label': monthLabel(month) });
   DOW.forEach((d) => grid.append(h('div', { class: 'dow', role: 'columnheader' }, d)));
 
-  for (const d of gridDays()) {
-    const ds = iso(d), next = iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1));
+  /** The bookings, unavailable periods and 24 hour bar for one day. Fresh nodes each call, so a day can be drawn twice. */
+  const dayParts = (ds) => {
+    const next = iso(new Date(Number(ds.slice(0, 4)), Number(ds.slice(5, 7)) - 1, Number(ds.slice(8, 10)) + 1));
     const dayStart = ds + 'T00:00', dayEnd = next + 'T00:00';
     const items = [];
     // Availability bar: the 24 hours of the day, coloured where the aircraft is taken.
-    const segs = [], taken = [];
-    const minutesOf = (t, edge) => (t <= dayStart ? 0 : t >= dayEnd ? 1440 : Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)));
+    const segs = [];
+    const minutesOf = (t) => (t <= dayStart ? 0 : t >= dayEnd ? 1440 : Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)));
     const addSeg = (b, cls) => { const a = minutesOf(b.start), z = minutesOf(b.end); if (z > a) segs.push(h('i', { class: cls, style: `left:${(a / 14.4).toFixed(2)}%;width:${((z - a) / 14.4).toFixed(2)}%` })); };
     for (const b of blocks) if (b.start < dayEnd && b.end > dayStart) items.push(h('div', { class: 'chip block', title: b.reason }, 'Unavailable' + (b.reason ? ': ' + b.reason : '')));
     for (const b of bookings) {
@@ -91,16 +93,43 @@ export async function render(view) {
       }, h('span', 't', `${from}–${to} `), maint ? 'Maintenance · ' + userName(b.userId) : userName(b.userId) + (b.instructorId ? ' + ' + userName(b.instructorId) : '')));
     }
     for (const b of blocks) if (b.start < dayEnd && b.end > dayStart) addSeg(b, 'u');
+    return { items, segs };
+  };
+
+  /* On a phone the grid is a month overview; tapping a day shows it in full underneath. */
+  const phone = isPhone();
+  if (!selected || !selected.startsWith(month)) selected = today.startsWith(month) ? today : month + '-01';
+  const agenda = h('section', { class: 'agenda', 'aria-live': 'polite' });
+  const drawAgenda = () => {
+    const { items } = dayParts(selected);
+    const past = selected < today;
+    agenda.replaceChildren(
+      h('div', 'agenda-head', h('h2', null, dayLong(selected + 'T00:00')),
+        !past && h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, selected) }, 'Book this day')),
+      items.length ? h('div', 'agenda-items', items) : h('p', { class: 'muted' }, past ? 'Nothing was booked.' : 'Free all day.'));
+  };
+
+  for (const d of gridDays()) {
+    const ds = iso(d);
+    const { items, segs } = dayParts(ds);
     const summary = items.length ? 'Taken part of the day, grey is free' : 'Free all day';
     const out = !ds.startsWith(month);
     const past = ds < today; // history: bookings can be viewed, nothing new can be made here
     const cell = h('div', {
-      class: 'day' + (out ? ' out' : '') + (past ? ' past' : '') + (ds === today ? ' today' : '') + (items.length ? '' : ' empty-day'),
-      role: 'gridcell', tabindex: '-1', 'aria-disabled': past ? 'true' : null, onclick: past ? null : () => openBooking(null, ds),
+      class: 'day' + (out ? ' out' : '') + (past ? ' past' : '') + (ds === today ? ' today' : '') + (ds === selected ? ' sel' : '') + (items.length ? '' : ' empty-day'),
+      role: 'gridcell', tabindex: '-1', 'aria-disabled': past ? 'true' : null, 'data-date': ds,
+      onclick: () => {
+        if (!phone) { if (!past) openBooking(null, ds); return; }
+        selected = ds;
+        grid.querySelector('.day.sel')?.classList.remove('sel');
+        cell.classList.add('sel');
+        drawAgenda();
+      },
     }, h('span', { class: 'num', 'data-dow': DAY_NAMES[(d.getDay() + 6) % 7] }, String(d.getDate())),
       h('div', { class: 'avail', 'aria-hidden': 'true', title: summary }, segs), items);
     grid.append(cell);
   }
+  if (phone) drawAgenda();
 
   view.append(h('div', 'wrap',
     h('header', 'page-head', h('h1', null, 'Calendar'),
@@ -113,9 +142,9 @@ export async function render(view) {
         h('button', { class: 'btn small', type: 'button', onclick: () => { month = monthNow(); app.rerender(); } }, 'Today')),
       h('span', 'grow'), planeSel),
     warnings.map((w) => h('div', { class: 'banner' + (w.bad ? ' bad' : '') }, h('b', null, planeReg(planeId)), w.text)),
-    grid,
+    grid, phone && agenda,
     h('div', 'legend', h('span', null, h('i'), 'Booked'), h('span', null, h('i', 'mine'), 'Your booking'), h('span', null, h('i', 'maint'), 'Maintenance'), h('span', null, h('i', 'block'), 'Aircraft unavailable'),
-      h('span', null, 'The bar in each day is its 24 hours: coloured is taken, grey is free.'), h('span', null, 'Click a day to book it, or a booking to see or change it.'))));
+      h('span', null, 'The bar in each day is its 24 hours: coloured is taken, grey is free.'), h('span', null, isPhone() ? 'Tap a day to see it, then book it.' : 'Click a day to book it, or a booking to see or change it.'))));
 }
 
 const dayLong = (dt) => new Date(dt.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

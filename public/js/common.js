@@ -125,6 +125,10 @@ export function toast(msg, bad = false) {
   toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 7000 : 3500);
 }
 
+/** A phone, upright or on its side. Must match the media query that loads mobile.css in index.html. */
+export const PHONE_QUERY = '(max-width: 760px), (max-height: 500px) and (max-width: 950px)';
+export const isPhone = () => matchMedia(PHONE_QUERY).matches;
+
 /* ---------- generic dialog ---------- */
 /**
  * modal({title, body, actions:[{label, kind:'primary'|'danger'|'', onClick(api), spacer}]})
@@ -283,6 +287,7 @@ export function dateTimeBox(input, opts = {}) {
   input.readOnly = true;
   input.autocomplete = 'off';
   if (!input.placeholder) input.placeholder = { datetime: 'dd/mm/yyyy hh:mm', date: 'dd/mm/yyyy', time: 'hh:mm' }[mode];
+  if (matchMedia('(pointer: coarse)').matches) input.setAttribute('inputmode', 'none'); // touch screens use the picker, not the keyboard
 
   const minDay = opts.min ? opts.min.slice(0, 10) : '';
   let view = ''; // YYYY-MM being shown

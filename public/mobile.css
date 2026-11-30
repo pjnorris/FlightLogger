@@ -1,0 +1,264 @@
+/* Phone layout. Loaded only on phones: 760px wide and below, or a short, narrow window (under 500px tall and 950px wide), i.e. a phone in landscape (see index.html), so the desktop view is untouched.
+   Shell: slim top bar, bottom tab bar, a "More" sheet. Tables become cards, dialogs become bottom sheets. */
+
+:root{--bar:52px;--tabs:58px;--safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
+html{-webkit-text-size-adjust:100%}
+body{font-size:16px;overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent}
+body.more-open,body:has(dialog[open]){overflow:hidden}
+
+/* iOS zooms into any field under 16px */
+input,select,textarea,.field input,.field select,.field textarea,.footnote input{font-size:16px}
+.btn,.rowbtn,select.compact{min-height:44px}
+.btn{padding:10px 16px;border-radius:10px}
+.btn.small{min-height:40px;padding:6px 14px;font-size:14px}
+.rowbtn{padding:8px 16px;font-size:15px;border-radius:8px}
+.field input,.field select,select,.field textarea{padding:11px 12px;border-radius:10px;min-height:46px}
+.field input[type=checkbox],.check input,.choices input{width:22px;height:22px;min-height:0}
+.check,.choices label{min-height:36px;font-size:16px}
+.field label{font-size:13px}
+.field .hint,.note{font-size:13px}
+
+/* ===== shell ===== */
+.app{display:block;min-height:100dvh;padding-top:calc(var(--bar) + var(--safe-t));padding-bottom:calc(var(--tabs) + var(--safe-b))}
+.side{position:fixed;top:0;left:0;right:0;z-index:40;height:calc(var(--bar) + var(--safe-t));padding:var(--safe-t) 14px 0;flex-direction:row;align-items:center;gap:12px;border-bottom:1px solid var(--line);background:none}
+/* the blur lives on a pseudo-element: a filter on .side itself would trap the fixed "More" sheet inside the bar */
+.side::before{content:"";position:absolute;inset:0;z-index:-1;background:color-mix(in srgb,var(--surface) 92%,transparent);-webkit-backdrop-filter:saturate(1.4) blur(14px);backdrop-filter:saturate(1.4) blur(14px)}
+.side .plate{font-size:17px;padding:3px 10px;border-width:2px;min-height:0;align-self:center}
+.brand-sub{display:block;margin:0;font-size:12px;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the menu becomes a sheet above the tab bar */
+.side-menu{display:none}
+body.more-open .side-menu{display:flex;flex-direction:column;position:fixed;left:0;right:0;bottom:calc(var(--tabs) + var(--safe-b));z-index:45;max-height:calc(100dvh - var(--bar) - var(--tabs) - var(--safe-b) - var(--safe-t) - 12px);overflow-y:auto;
+  background:var(--surface);border:1px solid var(--line);border-bottom:0;border-radius:18px 18px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.35);padding:8px 12px 12px;animation:sheetUp .18s ease-out}
+.scrim{position:fixed;inset:0;z-index:39;background:rgba(8,14,19,.5)}
+.scrim:not([hidden]){display:block}
+.nav{flex-direction:column;flex:none;gap:0}
+.nav .nav-feedback{order:99;margin:10px 0 2px;min-height:48px;width:100%;font-size:16px}
+.nav a{min-height:52px;padding:0 10px;font-size:17px;border-radius:12px;border-bottom:1px solid var(--line);border-radius:0}
+.nav a:last-of-type{border-bottom:0}
+.nav a.in-tabbar{display:none}
+.nav a[aria-current="page"]{background:var(--tint);color:var(--accent);border-radius:12px}
+.nav a::after{content:"›";color:var(--muted);font-size:22px;margin-left:auto}
+.nav a .badge{margin-left:8px}
+.side .who{flex-direction:row;align-items:center;justify-content:space-between;margin:0;border:0;border-top:1px solid var(--line);padding:12px 4px 2px;font-size:14px}
+.side .who .btn{min-height:40px}
+
+.tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:46;height:calc(var(--tabs) + var(--safe-b));padding-bottom:var(--safe-b);
+  background:color-mix(in srgb,var(--surface) 94%,transparent);-webkit-backdrop-filter:saturate(1.4) blur(14px);backdrop-filter:saturate(1.4) blur(14px);border-top:1px solid var(--line)}
+.tabbar a,.tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;background:none;color:var(--muted);text-decoration:none;font-size:11px;font-weight:600;letter-spacing:.02em;cursor:pointer;padding:6px 0}
+.tabbar .ico{display:block;width:24px;height:24px}
+.tabbar .ico svg{width:24px;height:24px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabbar a[aria-current="page"],.tabbar button.on,.tabbar button[aria-expanded="true"]{color:var(--accent)}
+@keyframes sheetUp{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){body.more-open .side-menu{animation:none}}
+
+/* ===== pages ===== */
+main#view{padding:0}
+.wrap{padding:14px 14px 28px;gap:14px}
+.page-head{gap:10px}
+.page-head h1,h1{font-size:26px}
+.page-head .row{flex:1 1 100%}
+.page-head .row .btn{flex:1}
+.wrap>.bar{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bar span.grow{display:none}
+.bar>.month-nav{grid-column:1/-1}
+.bar input[type=month]{display:none}
+.bar select.compact{width:100%}
+.panel .bar{justify-content:space-between;gap:10px}
+.panel .bar:not(:has(h2))>.btn:not(.small){flex:1 1 100%}
+.panel .bar h2{flex:1 1 auto}
+.month-nav{display:flex;flex-wrap:wrap;gap:8px}
+.month-nav .label{flex:1 1 0;min-width:7em;font-size:19px;white-space:nowrap}
+.month-nav .btn.small{min-width:44px}
+.month-nav .btn.small:nth-of-type(n+3){flex:1 1 calc(50% - 4px)}
+.panel{padding:14px;border-radius:14px}
+.panel .scroll{margin:0;padding:0}
+.cols2{grid-template-columns:1fr}
+.subtabs{flex-wrap:nowrap;overflow-x:auto;margin:0 -14px;padding:2px 14px 6px;scroll-snap-type:x proximity;scrollbar-width:none}
+.subtabs::-webkit-scrollbar{display:none}
+.subtabs a{flex:none;padding:10px 16px;white-space:nowrap}
+.status.toast{left:12px;right:12px;bottom:calc(var(--tabs) + var(--safe-b) + 12px);max-width:none}
+
+/* ===== summary tiles ===== */
+.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tile{padding:11px 12px;border-radius:12px}
+.tile .v{font-size:19px}
+.tile.lead{grid-column:1/-1;padding:14px 16px}
+.tile:last-child:nth-child(even){grid-column:1/-1}
+.tile.lead .v{font-size:34px}
+
+/* ===== tables become cards ===== */
+.ledger{background:none;border:0;border-radius:0;overflow:visible}
+.scroll{overflow:visible}
+table,thead,tbody,tfoot,tr,td{display:block}
+thead,tfoot{display:none}
+tbody{display:flex;flex-direction:column;gap:10px}
+tbody tr{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+tbody tr:hover{background:var(--surface)}
+.panel tbody tr,.panel tbody tr:hover{background:var(--bg)}
+td{padding:0;border:0;white-space:normal;text-align:left!important;min-width:0}
+th.r,td.r{text-align:left!important}
+td[data-label]::before{content:attr(data-label);display:block;font-family:var(--display);font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:1px}
+td[data-label=""]::before,td[data-label="Actions"]::before,td[data-label="Date"]::before,td[data-label="Route"]::before{display:none}
+td:empty{display:none}
+td .m{font-size:15px}
+td .s{font-size:12.5px}
+td.wrapcell{min-width:0}
+.empty-row{display:block}
+tbody tr.empty-row{display:block;text-align:center;color:var(--muted)}
+.empty-row td{display:block;padding:8px}
+.empty-row td::before{display:none}
+
+/* flight log cards: date and Edit on top, route, details, then the money */
+td[data-label="Date"]{order:1;align-self:center}
+td[data-label="Date"] .m{font-family:var(--display);font-size:18px;font-weight:600}
+td[data-label="Actions"]{order:2;justify-self:end;align-self:center}
+td[data-label="Route"]{order:3;grid-column:1/-1;padding:8px 0 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+td[data-label="Route"] .m{font-size:21px;font-weight:600;letter-spacing:.03em}
+td[data-label="Route"] .names{font-size:13px;margin-top:2px}
+td[data-label="Pilot"]{order:4}
+td[data-label="Aircraft"]{order:5}
+td[data-label="Block"]{order:6}
+td[data-label="Airborne"]{order:7}
+td[data-label="Tacho"]{order:8}
+td[data-label="Flight cost"]{order:9}
+td[data-label="Landing"]{order:10}
+td[data-label="Brought fwd"]{order:11}
+td[data-label="Paid"]{order:12}
+td[data-label="Balance"]{order:13;grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;background:var(--tint);margin:2px -14px -12px;padding:11px 14px;border-radius:0 0 13px 13px}
+td[data-label="Balance"]::before{flex:1 0 100%}
+td[data-label="Balance"] .m{font-size:20px}
+td[data-label="Balance"] .pill{margin:0}
+td.dim .m{color:var(--muted)}
+td .row{flex-direction:column;flex-wrap:nowrap}
+td .row .btn{width:100%}
+
+/* ===== calendar: a month overview, with the chosen day in full underneath ===== */
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-radius:14px}
+.cal .dow{display:block;padding:8px 0;font-size:11px}
+.cal .day,.cal .day.out,.cal .day.empty-day{display:flex;min-height:58px;padding:5px 3px 6px;border-right:1px solid var(--line);align-items:stretch;justify-content:space-between;gap:4px;position:relative}
+.cal .day:nth-child(7n){border-right:0}
+.cal .day .num{font-size:15px;align-self:center;text-align:center;padding:1px 0}
+.cal .day .num::before{content:none}
+.cal .day.today .num{align-self:center;padding:1px 8px}
+.cal .day.sel{box-shadow:inset 0 0 0 2px var(--accent);background:var(--tint)}
+.cal .day .avail{height:6px;margin:0 3px;background-image:none;opacity:.9}
+.cal .day .chip{display:none}
+.cal .day.out{opacity:.45}
+.cal .day.past{opacity:.55}
+.cal .day.past.out{opacity:.3}
+.agenda{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.agenda-head{display:flex;flex-direction:column;gap:10px}
+.agenda-head h2{font-family:var(--display);font-size:19px;font-weight:600}
+.agenda-head .btn{width:100%}
+.agenda-items{display:flex;flex-direction:column;gap:8px}
+.agenda .chip{padding:11px 12px;font-size:15px;border-radius:10px}
+.agenda p{margin:0}
+.chip{padding:8px 10px;font-size:14px;border-radius:9px;line-height:1.35}
+.chip .t{font-size:13px}
+.legend{gap:8px 14px}
+
+/* ===== sheets (dialogs) ===== */
+dialog,dialog.wide{width:100%;max-width:100%;margin:auto 0 0;max-height:94dvh;border:0;border-top:1px solid var(--line);border-radius:20px 20px 0 0;overflow:hidden}
+dialog.wide{height:94dvh}
+dialog[open]{display:flex;flex-direction:column}
+dialog>form{display:flex;flex-direction:column;flex:1;min-height:0}
+dialog::backdrop{background:rgba(8,14,19,.6)}
+.dlg-head{padding:16px 18px 12px;position:relative;flex:none}
+.dlg-head::before{content:"";position:absolute;top:6px;left:50%;width:38px;height:4px;margin-left:-19px;border-radius:2px;background:var(--line)}
+.dlg-head h2{font-size:20px;margin-top:4px}
+.dlg-body{padding:14px 18px;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.dlg-foot{flex:none;padding:12px 18px calc(12px + var(--safe-b));gap:10px;background:var(--surface)}
+.dlg-foot .btn{flex:1 1 0;min-height:48px;font-size:16px}
+.dlg-foot .btn.spacer{flex:1 1 100%;order:3;margin:0}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grid .span4,.grid .span3{grid-column:1/-1}
+.grid .span2{grid-column:span 1}
+.grid .span2:only-child{grid-column:1/-1}
+.grid.charges{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid{align-items:start}
+.grid .field:has(#f-from),.grid .field:has(#f-to){grid-column:1/-1}
+.grid .field:has(input:disabled),.panel .grid .field:has(select),.grid .field:has(input[type=checkbox]){grid-column:1/-1}
+.grid .field:has(input[placeholder="dd/mm/yyyy hh:mm"]){grid-column:1/-1}
+.grid.charges .field:last-child{grid-column:1/-1}
+.dlg-2{gap:18px}
+.dlg-2>div{gap:18px}
+.footnote{gap:8px 12px}
+.footnote .money{width:130px}
+.field .money input{padding-left:28px}
+.footnote input,.footnote .money input{padding:8px 8px 8px 24px;font-size:16px;min-height:42px}
+.crewRow{flex-wrap:wrap}
+.crewRow input.pax{flex:0 0 80px;width:80px}
+.preview{font-size:14px;border-radius:12px;padding:12px 14px}
+.ac li{padding:12px 10px;font-size:16px}
+
+/* date and time picker as a bottom sheet, with finger-sized cells */
+.dtp{left:0!important;right:0;top:auto!important;bottom:0;width:100%;max-height:85dvh;overflow-y:auto;border-radius:20px 20px 0 0;border-width:1px 0 0;padding:14px 14px calc(14px + var(--safe-b));gap:10px;box-shadow:0 -12px 40px rgba(0,0,0,.45);z-index:300}
+.dtp-grid{gap:4px}
+.dtp-grid .d{padding:12px 0;font-size:16px;border-radius:10px}
+.dtp-grid .dow{font-size:12px}
+.dtp-head b{font-size:17px}
+.dtp-hours{grid-template-columns:repeat(8,1fr);gap:4px}
+.dtp-mins{grid-template-columns:repeat(10,1fr);gap:3px}
+.dtp-mins.q{grid-template-columns:repeat(4,1fr);gap:4px}
+.dtp-hours .d{padding:10px 0;font-size:16px;border-radius:10px}
+.dtp-mins .d{padding:8px 0;font-size:13px;border-radius:8px}
+.dtp-mins.q .d{padding:10px 0;font-size:16px}
+.dtp-label{font-size:12px}
+.dtp-time .btn{min-height:44px}
+
+/* ===== the booking day timeline is too fiddly for a phone ===== */
+.dlg-cols{grid-template-columns:minmax(0,1fr)}
+
+/* ===== release notes, feedback ===== */
+.rn-day summary{flex-wrap:wrap;gap:4px 12px;padding:14px;min-height:52px}
+.panel .rn-list{border-radius:10px;margin:0 -6px}
+.rn-date{min-width:0;flex:1 1 calc(100% - 28px)}
+.rn-body{padding:2px 16px 16px 16px}
+.rn-part ul{gap:8px}
+.fb-who{min-width:0}
+.fb-when{min-width:0;flex:1}
+.fb-thumb{width:96px}
+.fb-thumb img{width:96px;height:72px}
+.fb-x{width:28px;height:28px;top:-9px;right:-9px;font-size:18px}
+.fb-shots img{max-width:100%}
+.rn-body .row-actions{flex-wrap:wrap}
+.row-actions{flex-wrap:wrap;justify-content:flex-start;white-space:normal}
+.row-actions .btn{flex:1 1 auto}
+
+/* ===== about ===== */
+.about-logo .plate{font-size:24px}
+.about-facts{grid-template-columns:1fr;gap:0 0}
+.about-facts dt{margin-top:8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+
+/* ===== sign-in page ===== */
+body>.card{margin-top:max(8vh,12px);padding:22px 20px}
+body:has(>.card){place-items:start center;padding:calc(12px + var(--safe-t)) 14px calc(12px + var(--safe-b))}
+body>.card .plate{font-size:24px}
+body>.card form .btn,body>.card button{min-height:50px;font-size:17px}
+
+/* landscape: less chrome, so there is room left for the content */
+@media (max-height:500px){:root{--bar:44px;--tabs:46px}.tabbar .ico{width:20px;height:20px}.tabbar .ico svg{width:20px;height:20px}.tabbar a,.tabbar button{flex-direction:row;gap:8px;font-size:12px}}
+
+/* a phone on its side is wide: use the room */
+@media (min-width:600px){
+  .tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .tile.lead{grid-column:span 2}
+  tbody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tile:last-child:nth-child(even){grid-column:auto}
+}
+
+/* landscape pickers: little height, plenty of width. Hours and minutes sit side by side. */
+@media (max-height:500px){
+  .dtp{max-height:92dvh;padding:10px 14px calc(10px + var(--safe-b));gap:6px 18px}
+  .dtp:has(.dtp-hours):not(:has(.dtp-grid)){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);grid-auto-flow:column;grid-template-rows:auto 1fr}
+  .dtp:has(.dtp-hours):not(:has(.dtp-grid)) .dtp-time{grid-column:1/-1;grid-row:3;padding-top:6px}
+  .dtp-hours{grid-template-columns:repeat(6,1fr);gap:3px}
+  .dtp-hours .d{padding:7px 0;font-size:14px}
+  .dtp-mins .d{padding:5px 0;font-size:12px}
+  .dtp-mins.q .d{padding:7px 0;font-size:14px}
+  .dtp-grid .d{padding:7px 0;font-size:14px}
+  .dtp-time .btn{min-height:38px}
+  dialog,dialog.wide{max-height:98dvh}
+  dialog.wide{height:98dvh}
+}

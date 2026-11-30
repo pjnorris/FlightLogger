@@ -1,4 +1,4 @@
-import { S, $, api, app, h, isAdmin, loadState, toast } from './common.js';
+import { S, $, api, app, h, isAdmin, loadState, toast, PHONE_QUERY } from './common.js';
 import * as log from './log.js';
 import * as calendar from './calendar.js';
 import * as settings from './settings.js';
@@ -26,17 +26,59 @@ function renderChrome(name) {
   if (isAdmin()) links.push(['gaps', 'Missing tacho'], ['settings', 'Settings'], ['releasenotes', 'Release notes'], ['feedback', 'Feedback']);
   links.push(['account', 'Account']);
   for (const [id, label] of links) {
-    const a = h('a', { href: '#/' + id }, label);
+    const a = h('a', { href: '#/' + id, class: id === 'log' || id === 'calendar' ? 'in-tabbar' : null }, label);
     if (id === name) a.setAttribute('aria-current', 'page');
     if (id === 'gaps' && gaps.gapCount()) a.append(h('span', { class: 'badge', title: 'Gaps in the tacho' }, gaps.gapCount()));
     nav.append(a);
   }
+  renderTabbar(name);
   const who = $('#who');
   who.replaceChildren(
     h('div', null, h('b', null, S.me.name), h('br'), S.me.role === 'admin' ? 'Administrator' : 'Pilot'),
     h('button', { class: 'btn small', type: 'button', onclick: async () => { await api('/api/logout', 'POST'); location.href = '/login'; } }, 'Sign out'),
   );
 }
+
+/* Phone layout: a tab bar for the two everyday screens and a "More" sheet for the rest (see mobile.css). */
+const closeMore = () => { document.body.classList.remove('more-open'); $('#scrim').hidden = true; $('#more')?.setAttribute('aria-expanded', 'false'); };
+const ICONS = {
+  log: '<svg viewBox="0 0 24 24"><path d="M3 12l18-8-5 16-4-6-9-2z"/><path d="M12 14l9-10"/></svg>',
+  calendar: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+};
+const icon = (k) => { const s = h('span', { class: 'ico', 'aria-hidden': 'true' }); s.innerHTML = ICONS[k]; return s; }; // fixed markup, no user data
+function renderTabbar(name) {
+  const tab = (id, label) => h('a', { href: '#/' + id, 'aria-current': id === name ? 'page' : null }, icon(id), h('span', null, label));
+  const more = h('button', {
+    id: 'more', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'sideMenu', class: ['log', 'calendar'].includes(name) ? '' : 'on',
+    onclick: () => {
+      const open = !document.body.classList.contains('more-open');
+      document.body.classList.toggle('more-open', open);
+      $('#scrim').hidden = !open;
+      more.setAttribute('aria-expanded', String(open));
+    },
+  }, icon('more'), h('span', null, 'More'));
+  $('#tabbar').replaceChildren(tab('log', 'Flight log'), tab('calendar', 'Calendar'), more);
+}
+$('#scrim').addEventListener('click', closeMore);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMore(); });
+window.addEventListener('hashchange', closeMore);
+
+/* Phone layout turns table rows into cards, so each cell needs its column heading as a label. */
+const phone = matchMedia(PHONE_QUERY);
+function labelTables() {
+  if (!phone.matches) return;
+  for (const t of document.querySelectorAll('table')) {
+    const heads = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    if (!heads.length) continue;
+    for (const tr of t.querySelectorAll('tbody tr')) {
+      [...tr.children].forEach((c, i) => { if (!c.hasAttribute('data-label') && heads[i] != null) c.setAttribute('data-label', heads[i]); });
+    }
+  }
+}
+let labelQueued = false;
+new MutationObserver(() => { if (!labelQueued) { labelQueued = true; requestAnimationFrame(() => { labelQueued = false; labelTables(); }); } }).observe(document.body, { childList: true, subtree: true });
+phone.addEventListener('change', labelTables);
 
 let rendering = false;
 async function render(reload = false) {

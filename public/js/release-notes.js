@@ -9,6 +9,7 @@ export const RELEASE_NOTES = [
   {
     date: '2026-11-30',
     new: [
+      'A new layout for iPhones and other phones (screens up to 760 pixels wide); computers are unchanged. A slim top bar and a tab bar at the bottom (Flight log, Calendar, More), with the rest of the menu and Give feedback under More. Flights, gaps, users and the other tables become cards. The calendar is a month overview with the chosen day listed underneath, and you can book from it. Forms and the date and time picker slide up from the bottom, with larger buttons and fields that stop iOS zooming in.',
       'Feedback. Everyone has a Give feedback button at the top of the left menu: it fills in your name and the time, and asks what it is about and for your feedback. Administrators see every entry under Feedback in the left menu.',
       'Click the logo, top left, for an About box: the logo, when it was created, who made it and a short biography, with a Give feedback button. An administrator can change the creator and biography in Settings, General.',
       'Feedback can carry up to three screenshots, chosen from a file or pasted. Administrators see them when they open an entry.',

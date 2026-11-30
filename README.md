@@ -89,13 +89,17 @@ Most settings are in the app. Environment variables are for what must exist befo
 * **General**: public address (for the links in emails), and the creator name and short biography shown in the About box.
 
 
+## Phone layout
+
+Screens up to 760 pixels wide (iPhones and the like) get their own layout from `public/mobile.css`, linked with a media query so computers never load it. Slim top bar (the logo opens About), a bottom tab bar (Flight log, Calendar, More) and a More sheet for the rest of the menu and Give feedback. Tables become cards (`labelTables()` in `app.js` copies each column heading onto its cells as `data-label`). The calendar is a month overview, and tapping a day lists it underneath with a Book this day button. Dialogs and the date and time picker are bottom sheets. Fields are 16px so iOS does not zoom, and the layout respects the notch and home bar (`viewport-fit=cover`). Change phone styling there; leave `styles.css` for the desktop.
+
 ## Release notes
 
 Administrators see **Release notes** in the left menu: one line per day, newest first, one open at a time, with what is new, what is fixed and features suggested for future releases (not chores or tests). They live in `public/js/release-notes.js`: add an entry at the top when you ship.
 
 ## About box
 
-Clicking the logo at the top of the left menu opens an About box: the logo, the date the app was created, who created it, a short biography and a **Give feedback** button. Administrators set the creator and biography under Settings, General.
+Clicking the logo at the top of the left menu opens an About box: the logo, the date the app was created, who created it, a short biography, which layout is in use (Phone or Desktop) and a **Give feedback** button. Administrators set the creator and biography under Settings, General.
 
 ## Feedback
 

@@ -435,3 +435,7 @@ h3.sub.first{margin-top:0}
 .about-facts dt{color:var(--muted)}
 .about-facts dd{margin:0;font-weight:500}
 .about-bio{margin:0;line-height:1.55;white-space:pre-wrap}
+
+/* phone shell pieces: hidden here, laid out in mobile.css */
+.side-menu{display:contents}
+.tabbar,.scrim{display:none}
