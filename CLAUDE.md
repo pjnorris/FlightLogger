@@ -126,3 +126,4 @@ Use these as test fixtures, and write unit tests for the calculation module cove
 - Write tests for the calculation module and the sheet-matching logic before wiring up the UI.
 - Keep a README with run instructions, env vars and the sync design.
 - Never write to the real Google Sheet during development. Use a copy.
+- Every commit updates the release notes (`public/js/release-notes.js`). One entry per day: fold the day's commits into that day's entry, and keep earlier entries accurate when later work changes them.
