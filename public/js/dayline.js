@@ -28,6 +28,8 @@ export function dayLine({ planeId, start, ignoreId, onPick, readOnly = false }) 
     title,
     h('button', { type: 'button', class: 'btn small', 'aria-label': 'Next day', onclick: () => step(1) }, '›'));
   const el = h('div', { class: 'tl', 'aria-label': 'Day view' }, head, scroll, note);
+  // The same day as plain text, for the phone dialog where the timeline does not fit.
+  const list = h('div', { class: 'day-list', 'aria-live': 'polite' });
 
   async function load() {
     const key = `${plane}|${date.slice(0, 7)}`;
@@ -83,8 +85,18 @@ export function dayLine({ planeId, start, ignoreId, onPick, readOnly = false }) 
       if (live) box.addEventListener('pointerdown', (e) => startAdjust(e, e.target.dataset.h || 'move'));
       track.append(box);
     }
+    drawList(past);
     note.textContent = readOnly ? '' : past ? 'This day is in the past.' : clash ? 'This overlaps something already there.' : 'Click and drag to choose a time. Drag the edges to resize, or the middle to move.';
     note.classList.toggle('bad', clash && !past);
+  }
+
+  function drawList(past) {
+    const rows = [...current].sort((x, y) => x.a - y.a || x.z - y.z);
+    list.replaceChildren(
+      h('div', 'sect', `Already booked, ${dayLabel(date)}`),
+      rows.length
+        ? h('ul', 'day-rows', ...rows.map((s) => h('li', { class: s.cls }, h('span', 'when', `${hhmm(s.a)}–${s.z === 1440 ? '24:00' : hhmm(s.z)}`), h('span', 'who', s.label))))
+        : h('p', 'hint', past ? 'Nothing booked on this day.' : 'Nothing booked yet. The whole day is free.'));
   }
 
   async function refresh() {
@@ -139,11 +151,57 @@ export function dayLine({ planeId, start, ignoreId, onPick, readOnly = false }) 
     track.addEventListener('pointercancel', finish);
   }
 
-  refresh().then(() => { scroll.scrollTop = Math.max(0, 6.5 * HOUR); }); // open around 06:30
+  const ready = refresh().then(() => { scroll.scrollTop = Math.max(0, 6.5 * HOUR); }); // open around 06:30
+
+  const toISO = (m, day = date) => (m >= 1440 ? `${addDays(day, 1)}T00:00` : `${day}T${hhmm(m)}`);
+  /** Free gaps (minutes) left in a day by the given segments. */
+  const gapsOf = (segs) => {
+    const gaps = [];
+    let at = 0;
+    for (const [a, z] of segs.map((x) => [x.a, x.z]).sort((p, q) => p[0] - q[0])) { if (a > at) gaps.push([at, a]); at = Math.max(at, z); }
+    if (at < 1440) gaps.push([at, 1440]);
+    return gaps;
+  };
+  /**
+   * A range of `len` minutes that clashes with nothing in `segs`: the first free gap from `from`, else the latest free
+   * gap that long before it, else null.
+   */
+  const fitIn = (segs, from, len) => {
+    const gaps = gapsOf(segs);
+    const g = gaps.map(([a, z]) => [Math.max(a, from), z]).find(([a, z]) => z - a >= len);
+    if (g) return [g[0], g[0] + len];
+    const earlier = gaps.filter(([a, z]) => z - a >= len).pop();
+    return earlier ? [earlier[1] - len, earlier[1]] : null;
+  };
+  /**
+   * A time that does not clash with anything. Keeps the length of the range given (3 hours by default). Tries the
+   * day shown first (from 09:00, or the start given), then the biggest gap that day, then the following days.
+   * Returns null when the range already fits or nothing can be found within a few weeks.
+   */
+  async function suggest(s0, z0) {
+    const a0 = s0 && s0.slice(0, 10) === date ? minutesIn(s0, date) : 540;
+    const z1 = z0 && z0 <= addDays(date, 1) + 'T00:00' && z0.slice(0, 10) >= date ? minutesIn(z0, date) : a0 + 180;
+    if (!current.some((x) => x.a < z1 && x.z > a0)) return null;
+    const len = Math.max(SNAP, z1 - a0 || 180);
+    const here = fitIn(current, a0, len);
+    if (here) return { start: toISO(here[0]), end: toISO(here[1]) };
+    const big = gapsOf(current).filter(([a, z]) => z - a >= SNAP).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
+    if (big && big[1] - big[0] >= len / 2) return { start: toISO(big[0]), end: toISO(Math.min(big[1], big[0] + len)) };
+    // This day cannot take it: look at the days that follow, never before today.
+    const saved = date;
+    try {
+      for (let n = 1; n <= 28; n++) {
+        date = addDays(saved, n);
+        const found = fitIn(segments(await load()), 540, len);
+        if (found) return { start: toISO(found[0], date), end: toISO(found[1], date) };
+      }
+    } finally { date = saved; }
+    return null;
+  }
 
   return {
-    el,
-    setPlane(id) { plane = id; refresh(); },
+    el, list, ready, suggest,
+    setPlane(id) { plane = id; return refresh(); },
     setRange(s, z) {
       draft = { start: s, end: z };
       if (s && s.slice(0, 10) !== date) { date = s.slice(0, 10); refresh(); } else draw();

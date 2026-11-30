@@ -108,6 +108,7 @@ window.addEventListener('hashchange', () => render(false));
   brand.title = 'About Flight Log';
   const show = () => openAbout($('#brandSub').textContent).catch((e) => toast(e.message, true));
   brand.addEventListener('click', show);
+  $('#topFeedback').addEventListener('click', () => feedback.openFeedback(() => (route().name === 'feedback' ? app.rerender() : undefined)));
   brand.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(); } });
 }
 

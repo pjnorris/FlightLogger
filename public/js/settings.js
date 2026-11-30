@@ -226,7 +226,10 @@ async function aircraft(box) {
   if (!p) { box.append(h('p', { class: 'muted' }, 'No aircraft yet.')); return; }
 
   const tachoNow = (() => { const l = sortFlights(S.flights.filter((f) => f.planeId === p.id && f.tachoEnd != null)); return l.length ? l[l.length - 1].tachoEnd : null; })();
-  const { blocks: upcoming } = await api(`/api/admin/planes/${p.id}/blocks`);
+  const { blocks: allBlocks } = await api(`/api/admin/planes/${p.id}/blocks`);
+  const nowIso = new Date().toISOString().slice(0, 16);
+  const upcoming = allBlocks.filter((b) => b.end > nowIso);
+  const pastBlocks = allBlocks.filter((b) => b.end <= nowIso).reverse();
 
   box.append(h('section', 'panel',
     h('div', 'bar', h('h2', { class: 'grow' }, p.registration + (p.description ? ' – ' + p.description : '')),
@@ -272,11 +275,13 @@ async function aircraft(box) {
         act(btn('Edit', () => maintenanceDialog(p.id, m)), btn('Delete', () => confirmDialog('Delete this item?', m.title, 'Delete', async () => { await api('/api/admin/maintenance/' + m.id, 'DELETE'); await done('Deleted.'); }), 'danger')));
     }), 'Nothing recorded. Add annual inspections, 50-hour checks and so on.')));
 
+  const blockRow = (b) => row(fmtRange(b.start, b.end)[0], fmtRange(b.start, b.end)[1], b.reason || '–',
+    act(btn('Edit', () => blockDialog(p.id, b)), btn('Remove', () => confirmDialog('Remove this period?', fmtRange(b.start, b.end).join(' to '), 'Remove', async () => { await api('/api/admin/blocks/' + b.id, 'DELETE'); await done('Removed.'); }), 'danger')));
   box.append(h('section', 'panel',
     h('div', 'bar', h('h2', { class: 'grow' }, 'Unavailable periods'), saveBtn('Add period', () => blockDialog(p.id))),
-    table(['From', 'Until', 'Reason', ''], upcoming.map((b) => row(fmtRange(b.start, b.end)[0], fmtRange(b.start, b.end)[1], b.reason || '–',
-      act(btn('Edit', () => blockDialog(p.id, b)), btn('Remove', () => confirmDialog('Remove this period?', fmtRange(b.start, b.end).join(' to '), 'Remove', async () => { await api('/api/admin/blocks/' + b.id, 'DELETE'); await done('Removed.'); }), 'danger')))),
-    'No upcoming unavailable periods.')));
+    table(['From', 'Until', 'Reason', ''], upcoming.map(blockRow), 'No upcoming unavailable periods.'),
+    pastBlocks.length > 0 && h('h3', { class: 'sub' }, 'Past unavailable periods'),
+    pastBlocks.length > 0 && table(['From', 'Until', 'Reason', ''], pastBlocks.map(blockRow))));
 }
 
 /* ================= email ================= */

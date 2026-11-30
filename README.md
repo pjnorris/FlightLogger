@@ -5,7 +5,7 @@ Tracks the cost of hiring a club aircraft: flights, tacho-based charges, landing
 ## What it does
 
 * **Flight log**: one month at a time, with month navigation, an aircraft filter and a pilot filter.
-* **Calendar**: book the aircraft. Everyone sees every booking and who made it. You edit your own; admins edit anyone's. Clashes and unavailable periods are refused.
+* **Calendar**: book the aircraft. A new booking opens at the first free time on that day, not on top of an existing one. Everyone sees every booking and who made it. You edit your own; admins edit anyone's. Clashes and unavailable periods are refused.
 * **Settings** (admins): users, aircraft (maintenance and unavailable dates), email (SMTP), import and export, backups, general.
 * **Account**: change your name and password.
 
@@ -82,7 +82,7 @@ Most settings are in the app. Environment variables are for what must exist befo
 ## Settings pages
 
 * **Users**: add people and send their invitation, see who is Pending, Registered or Revoked (with contact number and licence number), edit names, emails and roles, set a new password for a registered person, revoke or restore access, remove or delete.
-* **Aircraft**: add, edit, deactivate or delete aircraft (registration, type, hourly rate, landing fee, home airfield). Maintenance items per aircraft with a due date, a due tacho or both; they show as overdue or due soon (30 days or 10 hours) here and as a banner on the calendar. Unavailable periods (and bookings) have an All day tick that sets midnight to 23:59; you are told how many existing bookings overlap.
+* **Aircraft**: add, edit, deactivate or delete aircraft (registration, type, hourly rate, landing fee, home airfield). Maintenance items per aircraft with a due date, a due tacho or both; they show as overdue or due soon (30 days or 10 hours) here and as a banner on the calendar. Unavailable periods are listed with the past ones underneath, so an old one still on the calendar can be removed. Unavailable periods (and bookings) have an All day tick that sets midnight to 23:59; you are told how many existing bookings overlap.
 * **Email**: SMTP host, port, connection security (STARTTLS, SSL/TLS or none), whether to check the server certificate, user, password, From address, and a test email to yourself.
 * **Import / export**: CSV export with filters, and CSV import with a preview.
 * **Backup**: list, download, create and restore database backups (restore from the list, or upload a downloaded file).
@@ -91,7 +91,7 @@ Most settings are in the app. Environment variables are for what must exist befo
 
 ## Phone layout
 
-Screens up to 760 pixels wide (iPhones and the like) get their own layout from `public/mobile.css`, linked with a media query so computers never load it. Slim top bar (the logo opens About), a bottom tab bar (Flight log, Calendar, More) and a More sheet for the rest of the menu and Give feedback. Tables become cards (`labelTables()` in `app.js` copies each column heading onto its cells as `data-label`). The calendar is a month overview, and tapping a day lists it underneath with a Book this day button. Dialogs and the date and time picker are bottom sheets. Fields are 16px so iOS does not zoom, and the layout respects the notch and home bar (`viewport-fit=cover`). Change phone styling there; leave `styles.css` for the desktop.
+Screens up to 760 pixels wide (iPhones and the like) get their own layout from `public/mobile.css`, linked with a media query so computers never load it. Slim top bar (the logo opens About, a Feedback button sits at the top right), a bottom tab bar (Flight log, Calendar, More) and a More sheet for the rest of the menu. Tables become cards (`labelTables()` in `app.js` copies each column heading onto its cells as `data-label`). The calendar is a month overview, and tapping a day lists it underneath with a Book this day button. Dialogs and the date and time picker are bottom sheets. In the booking dialog, From and To sit side by side. It also lists the day's bookings as text (the timeline is desktop only), and the suggested time skips them, moving to the next free day if needed. Fields are 16px so iOS does not zoom, and the layout respects the notch and home bar (`viewport-fit=cover`). Change phone styling there; leave `styles.css` for the desktop.
 
 ## Release notes
 

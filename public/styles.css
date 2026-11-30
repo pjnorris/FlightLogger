@@ -439,3 +439,6 @@ h3.sub.first{margin-top:0}
 /* phone shell pieces: hidden here, laid out in mobile.css */
 .side-menu{display:contents}
 .tabbar,.scrim{display:none}
+
+.day-list{display:none}
+.top-feedback{display:none}

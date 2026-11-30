@@ -201,7 +201,17 @@ function openBooking(b, date) {
     },
   });
   line.setRange(f.inputs.start.value, f.inputs.end.value);
-  f.inputs.planeId.addEventListener('change', () => line.setPlane(f.inputs.planeId.value));
+  f.inputs.allDay.closest('.field').after(line.list); // the day's bookings as a list, right under the times (phones only)
+  // A new booking starts at the first free time on that day, not on top of an existing booking.
+  const moveToFree = async () => {
+    await line.ready;
+    if (f.inputs.allDay.checked) return;
+    const free = await line.suggest(f.inputs.start.value, f.inputs.end.value);
+    if (!free) return;
+    for (const [input, v] of [[f.inputs.start, free.start], [f.inputs.end, free.end]]) { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); }
+  };
+  if (!b) moveToFree();
+  f.inputs.planeId.addEventListener('change', async () => { await line.setPlane(f.inputs.planeId.value); if (!b) moveToFree(); });
   const syncLine = () => line.setRange(f.inputs.start.value, f.inputs.end.value);
   f.inputs.start.addEventListener('input', syncLine);
   f.inputs.end.addEventListener('input', syncLine);

@@ -9,6 +9,10 @@ export const RELEASE_NOTES = [
   {
     date: '2026-11-30',
     new: [
+      'On a phone, there is a Feedback button at the top right of every screen.',
+      'On a phone, the booking dialog lists what is already booked on the chosen day, and the suggested time never overlaps those bookings. If the day is full it suggests the next day with room.',
+      'On a phone, the booking dialog now shows From and To side by side on one line.',
+      'Booking a day that already has bookings now starts at the first free time (three hours from 09:00 if there is room, otherwise the nearest free gap), not on top of an existing booking. The same happens when you switch aircraft in the dialog. A day with no free time keeps the usual 09:00 to 12:00 and warns you.',
       'A new layout for iPhones and other phones (screens up to 760 pixels wide); computers are unchanged. A slim top bar and a tab bar at the bottom (Flight log, Calendar, More), with the rest of the menu and Give feedback under More. Flights, gaps, users and the other tables become cards. The calendar is a month overview with the chosen day listed underneath, and you can book from it. Forms and the date and time picker slide up from the bottom, with larger buttons and fields that stop iOS zooming in.',
       'Feedback. Everyone has a Give feedback button at the top of the left menu: it fills in your name and the time, and asks what it is about and for your feedback. Administrators see every entry under Feedback in the left menu.',
       'Click the logo, top left, for an About box: the logo, when it was created, who made it and a short biography, with a Give feedback button. An administrator can change the creator and biography in Settings, General.',
@@ -16,7 +20,9 @@ export const RELEASE_NOTES = [
       'Administrators can acknowledge feedback (and mark it as new again), edit it, or delete it.',
       'Release notes now include the earlier days, back to 26 Nov.',
     ],
-    fixed: [],
+    fixed: [
+      'Settings, Aircraft now lists past unavailable periods too. They used to disappear from the list while staying on the calendar, with no way to remove them.',
+    ],
     todo: [
       'Reply to the person who sent feedback, and show them what happened to it.',
       'Email administrators when new feedback arrives.',

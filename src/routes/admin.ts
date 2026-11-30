@@ -212,7 +212,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     return c.json({ block, affectedBookings: store.listBookings(block.start, block.end, block.planeId).length });
   });
   app.get('/api/admin/planes/:id/blocks', (c) =>
-    c.json({ blocks: store.listBlocks(new Date().toISOString().slice(0, 16)).filter((b) => b.planeId === c.req.param('id')) }));
+    c.json({ blocks: store.listBlocks().filter((b) => b.planeId === c.req.param('id')) })); // all of them, past ones too, so none is stuck on the calendar
   app.delete('/api/admin/blocks/:id', (c) => { store.deleteBlock(c.req.param('id')); return c.json({ ok: true }); });
 
   /* ---------- general and email ---------- */
