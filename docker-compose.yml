@@ -1,6 +1,12 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # Set by `make up`; shown at the bottom of the menu so you can tell which build is running.
+        APP_BUILD: ${APP_BUILD:-}
+        APP_COMMIT: ${APP_COMMIT:-}
+        APP_BUILT: ${APP_BUILT:-}
     image: flightlogger:latest
     container_name: flightlogger
     restart: unless-stopped

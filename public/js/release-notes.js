@@ -11,9 +11,11 @@ export const RELEASE_NOTES = [
     new: [
       'Calendar list view: a List view button next to the month controls shows every booking as a table (upcoming, past or all). Administrators see everyone\'s; a pilot sees their own, as pilot or instructor. Edit and Delete appear on bookings you may change (your own, or any for an administrator) that have not ended; others open to view.',
       'Reports, for administrators, in the left menu (under More on a phone). Pick a period (30 days, 90 days, 12 months or all time) to see how many people are registered, invited or disabled, who has signed in lately and who never has; flights, tacho, block and airborne time, landings, passengers, charges and bookings for the period; tacho hours by month; who owes money; active people who have not flown in 90 days; and a table of every person with their flying, money, bookings, sessions instructed and feedback sent, sortable by any column. Export CSV gives the same table for a spreadsheet.',
+      'A small build number at the bottom of the left menu (for example v47 · 78e10c1) so you can tell which build is running. It is the number of commits, so it goes up with every change; hover for the build date. Build the Docker image with make up so it is filled in.',
+      'On the Flight log, the All flights / By month button moved to the start of the line, like List view on the calendar.',
     ],
     fixed: [
-      'Downloads could show deleted flights. Behind a proxy such as Cloudflare, which keeps copies of files ending in .csv, an old export was served. The server now marks every API answer, including exports, as not to be cached.',
+      'Downloads could show deleted flights. Behind a proxy such as Cloudflare, which keeps copies of files ending in .csv, an old export was served. The server now marks every API answer, including exports, as not to be cached, and each download button asks for a new address every time.',
     ],
   },
   {

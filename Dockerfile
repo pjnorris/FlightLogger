@@ -8,6 +8,10 @@ COPY src ./src
 RUN npm run build
 
 FROM node:24.11.0-bookworm-slim AS runtime
+ARG APP_BUILD=
+ARG APP_COMMIT=
+ARG APP_BUILT=
+ENV APP_BUILD=$APP_BUILD APP_COMMIT=$APP_COMMIT APP_BUILT=$APP_BUILT
 ENV NODE_ENV=production PORT=3000 DB_PATH=/data/flightlogger.db TZ=Europe/London
 WORKDIR /app
 COPY package.json package-lock.json ./

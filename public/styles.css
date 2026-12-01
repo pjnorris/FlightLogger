@@ -456,3 +456,7 @@ h3.sub.first{margin-top:0}
 th[aria-sort] .th-btn{color:var(--accent)}
 @media (max-width:760px){.two-col{grid-template-columns:minmax(0,1fr)}.bar-row{grid-template-columns:48px minmax(0,1fr)}.bar-value{grid-column:1/-1;white-space:normal}}
 td.wrap-ok{white-space:normal;min-width:12em;max-width:28em;color:var(--muted)}
+
+/* build number, small and out of the way */
+.side .ver{font-family:var(--mono);font-size:10px;color:var(--muted);opacity:.6;padding-top:6px;letter-spacing:.02em}
+.side .ver:empty{display:none}

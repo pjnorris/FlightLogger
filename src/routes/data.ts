@@ -8,6 +8,9 @@ import { sendResetLink } from '../accountMail.ts';
 import { ValidationError, parseBooking, parseFeedback, parseFeedbackImages, parseFlight, parseLicence, parseName, parsePhone } from '../validate.ts';
 
 /** The "About" box: who made the app and a short biography. The creator and biography can be changed in Settings, General. */
+import { readVersion } from '../version.ts';
+
+const VERSION = readVersion();
 export const APP_CREATED = '2026-11-26';
 const DEFAULT_BIO = 'Paul built Flight Log to replace the Google Sheet he used to track what it costs to hire the club aircraft, G-ABCD: each flight, the charge from the tacho reading, landing fees, payments and the running balance. The application then expanded and became a complete application, and it is hosted on a cloud server.';
 export function aboutText(store: { kv(k: string): string | null }) {
@@ -101,6 +104,7 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
       flights: admin ? flights : flights.map(publicFlight),
       maintenance: store.listMaintenance(),
       services: admin ? services : [],
+      version: VERSION,
     });
   });
 

@@ -64,7 +64,7 @@ export async function render(view) {
   view.append(h('div', 'wrap',
     h('header', 'page-head', h('h1', null, 'Reports'),
       h('div', 'bar', periodSel,
-        h('a', { class: 'btn', href: '/api/admin/reports/users.csv?period=' + period, download: '' }, 'Export CSV'))),
+        h('a', { class: 'btn', href: '/api/admin/reports/users.csv?period=' + period + '&_=' + Date.now(), download: '' }, 'Export CSV'))),
 
     h('section', 'panel', h('h2', null, 'People'),
       h('div', { class: 'tiles', style: '--cols:4' },

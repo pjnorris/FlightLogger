@@ -97,6 +97,10 @@ Screens up to 760 pixels wide (iPhones and the like) get their own layout from `
 
 Administrators see **Release notes** in the left menu: one line per day, newest first, one open at a time, with what is new, what is fixed and features suggested for future releases (not chores or tests). They live in `public/js/release-notes.js`: every commit updates the release notes. One entry per day: if today already has one, add to it (and tidy it) instead of starting another, and keep the wording current if a later commit changes an earlier item.
 
+## Build number
+
+The bottom of the left menu shows a small build number such as `v47 · 78e10c1`: the number of git commits and the short commit id, with the build date on hover. In development it is read from git. In Docker the numbers are baked in at build time, so build with `make up` (or `make build`), which passes `APP_BUILD`, `APP_COMMIT` and `APP_BUILT`. A plain `docker compose up --build` still works but then shows only the build date or `dev`. Code: `src/version.ts`.
+
 ## Caching and proxies
 
 Every `/api/*` answer carries `Cache-Control: no-store` (a route may set its own, as feedback images do). This matters behind Cloudflare or another proxy: Cloudflare caches by file extension, so without it a `.csv` export can be served from an old copy. If you ever see stale data through a proxy, purge its cache for the site or add a cache rule that bypasses `/api/*`.

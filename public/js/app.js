@@ -33,6 +33,9 @@ function renderChrome(name) {
     nav.append(a);
   }
   renderTabbar(name);
+  const ver = $('#ver');
+  ver.textContent = S.version?.label ?? '';
+  ver.title = S.version?.built ? 'Built ' + S.version.built : '';
   const who = $('#who');
   who.replaceChildren(
     h('div', null, h('b', null, S.me.name), h('br'), S.me.role === 'admin' ? 'Administrator' : 'Pilot'),

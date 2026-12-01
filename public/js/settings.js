@@ -325,7 +325,8 @@ function download(path, v) {
   const q = new URLSearchParams();
   if (v.plane) q.set('plane', v.plane);
   if (v.user) q.set('user', v.user);
-  location.href = path + (q.size ? '?' + q : '');
+  q.set('_', String(Date.now())); // a new address every time, so no proxy (Cloudflare caches .csv) can answer from an old copy
+  location.href = path + '?' + q;
 }
 
 async function data(box) {
