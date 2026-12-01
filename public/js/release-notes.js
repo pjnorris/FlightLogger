@@ -9,6 +9,7 @@ export const RELEASE_NOTES = [
   {
     date: '2026-12-01',
     new: [
+      'Calendar list view: a List view button next to the month controls shows every booking as a table (upcoming, past or all). Administrators see everyone\'s; a pilot sees their own, as pilot or instructor. Edit and Delete appear on bookings you may change (your own, or any for an administrator) that have not ended; others open to view.',
       'Reports, for administrators, in the left menu (under More on a phone). Pick a period (30 days, 90 days, 12 months or all time) to see how many people are registered, invited or disabled, who has signed in lately and who never has; flights, tacho, block and airborne time, landings, passengers, charges and bookings for the period; tacho hours by month; who owes money; active people who have not flown in 90 days; and a table of every person with their flying, money, bookings, sessions instructed and feedback sent, sortable by any column. Export CSV gives the same table for a spreadsheet.',
     ],
   },

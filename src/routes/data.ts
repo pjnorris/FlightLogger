@@ -183,6 +183,13 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     });
   });
 
+  /** Every booking, for the list view: all of them for an administrator, otherwise only those the person is in (as pilot or instructor). */
+  app.get('/api/bookings/list', (c) => {
+    const me = c.get('user');
+    const all = store.listBookings('0000-01-01T00:00', '9999-12-31T23:59');
+    return c.json({ bookings: me.role === 'admin' ? all : all.filter((b) => b.userId === me.id || b.instructorId === me.id) });
+  });
+
   const checkBooking = (planeId: string, start: string, end: string, ignoreId?: string) => {
     const plane = store.getPlane(planeId);
     if (!plane || !plane.active) throw new ValidationError('Choose an active aircraft.');

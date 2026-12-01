@@ -455,3 +455,4 @@ h3.sub.first{margin-top:0}
 .th-btn:hover,.th-btn:focus-visible{color:var(--accent)}
 th[aria-sort] .th-btn{color:var(--accent)}
 @media (max-width:760px){.two-col{grid-template-columns:minmax(0,1fr)}.bar-row{grid-template-columns:48px minmax(0,1fr)}.bar-value{grid-column:1/-1;white-space:normal}}
+td.wrap-ok{white-space:normal;min-width:12em;max-width:28em;color:var(--muted)}

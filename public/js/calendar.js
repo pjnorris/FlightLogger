@@ -9,9 +9,11 @@ import {
 const KEY = 'fl.calendar';
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
 let month = /^\d{4}-\d{2}$/.test(saved.month) ? saved.month : monthNow();
+let listMode = saved.list === true;
+let listWhen = 'upcoming';
 let selected = ''; // phone: the day shown under the month
 let planeId = typeof saved.planeId === 'string' ? saved.planeId : '';
-const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ month, planeId })); } catch { /* storage unavailable */ } };
+const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ month, planeId, list: listMode })); } catch { /* storage unavailable */ } };
 
 const p2 = (n) => String(n).padStart(2, '0');
 const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
@@ -55,6 +57,7 @@ export async function render(view) {
     view.append(h('div', 'wrap', h('h1', null, 'Calendar'), h('p', { class: 'muted' }, isAdmin() ? 'Add an aircraft under Settings first.' : 'No aircraft are set up yet.')));
     return;
   }
+  if (listMode) return renderList(view);
   const months = [addMonth(month, -1), month, addMonth(month, 1)];
   const res = await Promise.all(months.map((m) => api(`/api/bookings?month=${m}&plane=${planeId}`)));
   const seen = new Set();
@@ -135,6 +138,7 @@ export async function render(view) {
     h('header', 'page-head', h('h1', null, 'Calendar'),
       h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, todayISO()) }, 'Book the aircraft')),
     h('div', 'bar',
+      h('button', { class: 'btn small', type: 'button', onclick: () => { listMode = true; remember(); app.rerender(); } }, 'List view'),
       h('div', 'month-nav',
         h('button', { class: 'btn small', type: 'button', 'aria-label': 'Previous month', onclick: () => { month = addMonth(month, -1); app.rerender(); } }, '‹'),
         h('span', { class: 'label', 'aria-live': 'polite' }, monthLabel(month)),
@@ -250,4 +254,47 @@ function openBooking(b, date) {
       { label: 'Save', kind: 'primary', onClick: save },
     ].filter(Boolean),
   });
+}
+
+/** List view: every booking in a table. Administrators see everyone's; a pilot sees their own (as pilot or instructor). */
+async function renderList(view) {
+  const { bookings } = await api('/api/bookings/list');
+  const now = todayISO() + 'T00:00';
+  const admin = isAdmin();
+  const shown = bookings
+    .filter((b) => listWhen === 'all' || (listWhen === 'past' ? b.end <= now : b.end > now))
+    .sort((a, b) => (listWhen === 'past' ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)));
+  const whenSel = h('select', { class: 'compact', 'aria-label': 'Show', onchange: (e) => { listWhen = e.target.value; app.rerender(); } },
+    [['upcoming', 'Upcoming'], ['past', 'Past'], ['all', 'All']].map(([v, l]) => h('option', { value: v, selected: v === listWhen }, l)));
+  const cancel = (b) => confirmDialog('Cancel this booking?', `${userName(b.userId)}, ${fmtDateTime(b.start)} to ${fmtDateTime(b.end)}.`, 'Cancel booking', async () => {
+    await api('/api/bookings/' + b.id, 'DELETE');
+    toast('Booking cancelled.');
+    await app.rerender();
+  });
+  const rows = shown.map((b) => {
+    const past = b.end <= now;
+    const maint = b.kind === 'maintenance';
+    const canChange = !past && (admin || b.userId === S.me.id);
+    return h('tr', null,
+      h('td', null, whenText(b.start, b.end)),
+      h('td', null, planeReg(b.planeId)),
+      h('td', null, maint ? 'Maintenance' : userName(b.userId), b.instructorId && h('span', 's', 'with ' + userName(b.instructorId))),
+      h('td', { class: 'wrap-ok' }, b.notes || ''),
+      h('td', 'r', h('div', 'row-actions',
+        h('button', { class: 'btn small', type: 'button', onclick: () => openBooking(b) }, canChange ? 'Edit' : 'View'),
+        canChange && h('button', { class: 'btn small danger', type: 'button', onclick: () => cancel(b) }, 'Delete'))));
+  });
+  view.append(h('div', 'wrap',
+    h('header', 'page-head', h('h1', null, 'Calendar'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, todayISO()) }, 'Book the aircraft')),
+    h('div', 'bar',
+      h('button', { class: 'btn small', type: 'button', onclick: () => { listMode = false; remember(); app.rerender(); } }, 'Calendar view'),
+      h('span', 'grow'), whenSel),
+    h('section', 'panel',
+      h('p', 'note', `${shown.length} ${shown.length === 1 ? 'booking' : 'bookings'}` + (admin ? ', everyone\'s.' : ', yours.')),
+      rows.length
+        ? h('div', 'scroll', h('table', null,
+          h('thead', null, h('tr', null, ['When', 'Aircraft', admin ? 'Pilot' : 'Booked by', 'Notes', ''].map((t) => h('th', null, t)))),
+          h('tbody', null, rows)))
+        : h('p', 'note', listWhen === 'past' ? 'No past bookings.' : 'No bookings to show.'))));
 }

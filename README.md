@@ -97,6 +97,10 @@ Screens up to 760 pixels wide (iPhones and the like) get their own layout from `
 
 Administrators see **Release notes** in the left menu: one line per day, newest first, one open at a time, with what is new, what is fixed and features suggested for future releases (not chores or tests). They live in `public/js/release-notes.js`: every commit updates the release notes. One entry per day: if today already has one, add to it (and tidy it) instead of starting another, and keep the wording current if a later commit changes an earlier item.
 
+## Calendar list view
+
+The calendar has a *List view* button (it remembers your choice) that lists bookings in a table: `GET /api/bookings/list` returns everyone's for an administrator and only the caller's (as pilot or instructor) for a pilot. Edit and Delete use the normal booking rules: your own bookings, or any for an administrator, and never once a booking has ended.
+
 ## Reports
 
 Administrators have a *Reports* page (`/api/admin/reports/users`, `.csv` for the export). Choose a period (30 days, 90 days, 12 months or all time). It shows people counts (registered, invited, disabled, administrators, instructors, recent and never signed in), flying totals for the period, tacho hours by month, who owes money (all time), active people with no flight in 90 days, and one sortable row per person (flights, tacho, block and airborne time, landings, passengers, charges, paid, outstanding, last flight, bookings, sessions instructed, feedback sent). Maintenance flights are never counted. The calculations are in `src/reports.ts`, covered by `test/reports.test.ts`.
