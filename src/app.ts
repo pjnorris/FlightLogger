@@ -66,6 +66,13 @@ export function createApp(ctx: Ctx): Hono<Env> {
     return c.body(ext === '.html' ? inject(readFileSync(file, 'utf8')) : readFileSync(file));
   };
 
+  // API answers are private and change as people edit, so no cache (a browser, or a proxy such as Cloudflare, which
+  // caches by file extension, e.g. .csv) may keep a copy. A route that sets its own Cache-Control keeps it.
+  app.use('/api/*', async (c, next) => {
+    await next();
+    if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
+  });
+
   // Everything else needs a signed-in, active user whose session is still current.
   app.use('*', async (c, next) => {
     const s = sessions.parse(getCookie(c, 'fl_session'));

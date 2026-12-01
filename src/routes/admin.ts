@@ -69,6 +69,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
   app.get('/api/admin/reports/users.csv', (c) => {
     c.header('Content-Type', 'text/csv; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="users-report.csv"');
+    c.header('Cache-Control', 'no-store');
     return c.body(reportCsv(reportFor(c.req.query('period') ?? '365')));
   });
 
@@ -285,6 +286,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     const flights = store.listFlights().filter((f) => (!plane || f.planeId === plane) && (!user || f.userId === user));
     c.header('Content-Type', 'text/csv; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="flights.csv"');
+    c.header('Cache-Control', 'no-store');
     return c.body(exportCsv(flights, store.planeRates(plane), names()));
   });
 
@@ -294,6 +296,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
       .filter((b) => !user || b.userId === user);
     c.header('Content-Type', 'text/csv; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="bookings.csv"');
+    c.header('Cache-Control', 'no-store');
     return c.body(exportBookingsCsv(all, names()));
   });
 
@@ -301,12 +304,14 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     const plane = c.req.query('plane');
     c.header('Content-Type', 'text/csv; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="aircraft.csv"');
+    c.header('Cache-Control', 'no-store');
     return c.body(exportPlanesCsv(store.listPlanes().filter((p) => !plane || p.id === plane), store.listServices()));
   });
 
   app.get('/api/admin/export-settings.csv', (c) => {
     c.header('Content-Type', 'text/csv; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="settings.csv"');
+    c.header('Cache-Control', 'no-store');
     return c.body(exportSettingsCsv(currentSettings(store)));
   });
 

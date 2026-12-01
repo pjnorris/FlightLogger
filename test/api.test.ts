@@ -936,3 +936,14 @@ test('about box: anyone signed in can read it, only an admin can change the crea
   await call(app, 'PUT', '/api/admin/general', { baseUrl: 'https://flights.example.com' }, adminCookie);
   assert.equal((await call(app, 'GET', '/api/about', undefined, pat.cookie)).json.creator, 'Sam Hill');
 });
+
+test('API answers, including CSV exports, tell browsers and proxies not to cache them', async () => {
+  const { app } = setup();
+  const cookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  for (const path of ['/api/admin/export.csv', '/api/admin/reports/users.csv', '/api/state', '/api/admin/users']) {
+    const r = await call(app, 'GET', path, undefined, cookie);
+    assert.equal(r.res.status, 200, path);
+    assert.equal(r.res.headers.get('cache-control'), 'no-store', path);
+  }
+  assert.equal((await call(app, 'GET', '/api/state')).res.headers.get('cache-control'), 'no-store'); // signed out too
+});
