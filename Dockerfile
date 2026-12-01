@@ -6,12 +6,13 @@ RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
+# The version (yyyy.mm.dd.x) comes from git history. Optional: without a .git folder in the build the app shows "dev".
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* && git config --global --add safe.directory /app
+COPY .gi[t] ./.git/
+COPY scripts/writeVersion.mjs ./scripts/writeVersion.mjs
+RUN node scripts/writeVersion.mjs
 
 FROM node:24.11.0-bookworm-slim AS runtime
-ARG APP_BUILD=
-ARG APP_COMMIT=
-ARG APP_BUILT=
-ENV APP_BUILD=$APP_BUILD APP_COMMIT=$APP_COMMIT APP_BUILT=$APP_BUILT
 ENV NODE_ENV=production PORT=3000 DB_PATH=/data/flightlogger.db TZ=Europe/London
 WORKDIR /app
 COPY package.json package-lock.json ./

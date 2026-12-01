@@ -1,15 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readVersion } from '../src/version.ts';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readVersion, versionFromGit } from '../src/version.ts';
 
-test('version comes from the build settings when they are given', () => {
-  const v = readVersion({ APP_BUILD: '47', APP_COMMIT: '78e10c1', APP_BUILT: '2026-12-01' });
-  assert.equal(v.label, 'v47 · 78e10c1');
-  assert.equal(v.built, '2026-12-01');
+test('a version.json written at build time wins', () => {
+  const f = join(mkdtempSync(join(tmpdir(), 'ver-')), 'version.json');
+  writeFileSync(f, JSON.stringify({ label: '2026.12.01.3', commit: '78e10c1', built: '2026-12-01' }));
+  assert.deepEqual(readVersion(new URL('file://' + f)), { label: '2026.12.01.3', commit: '78e10c1', built: '2026-12-01' });
 });
 
-test('without a build number the date is shown, and with nothing it says dev', () => {
-  // These run in a checkout, so git may fill gaps; the build settings still win when present.
-  assert.equal(readVersion({ APP_BUILD: '9' }).build, '9');
-  assert.match(readVersion({}).label, /^(v\d+.*|built \d{4}-\d\d-\d\d|dev)$/);
+test('from git the version is the latest commit date and the count of that day\'s commits', () => {
+  const v = versionFromGit();
+  if (!v) return; // not a git checkout
+  assert.match(v.label, /^\d{4}\.\d\d\.\d\d\.[1-9]\d*$/);
+  assert.equal(v.label.slice(0, 10), v.built.replace(/-/g, '.'));
+});
+
+test('with neither, it says dev', () => {
+  const v = readVersion(new URL('file:///nonexistent/version.json'));
+  assert.match(v.label, /^(\d{4}\.\d\d\.\d\d\.\d+|dev)$/);
 });
