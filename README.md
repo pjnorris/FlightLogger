@@ -97,6 +97,10 @@ Screens up to 760 pixels wide (iPhones and the like) get their own layout from `
 
 Administrators see **Release notes** in the left menu: one line per day, newest first, one open at a time, with what is new, what is fixed and features suggested for future releases (not chores or tests). They live in `public/js/release-notes.js`: every commit updates the release notes. One entry per day: if today already has one, add to it (and tidy it) instead of starting another, and keep the wording current if a later commit changes an earlier item.
 
+## Reports
+
+Administrators have a *Reports* page (`/api/admin/reports/users`, `.csv` for the export). Choose a period (30 days, 90 days, 12 months or all time). It shows people counts (registered, invited, disabled, administrators, instructors, recent and never signed in), flying totals for the period, tacho hours by month, who owes money (all time), active people with no flight in 90 days, and one sortable row per person (flights, tacho, block and airborne time, landings, passengers, charges, paid, outstanding, last flight, bookings, sessions instructed, feedback sent). Maintenance flights are never counted. The calculations are in `src/reports.ts`, covered by `test/reports.test.ts`.
+
 ## About box
 
 Clicking the logo at the top of the left menu opens an About box: the logo, the date the app was created, who created it, a short biography, which layout is in use (Phone or Desktop) and a **Give feedback** button. Administrators set the creator and biography under Settings, General.

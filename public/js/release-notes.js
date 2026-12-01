@@ -7,6 +7,12 @@
  */
 export const RELEASE_NOTES = [
   {
+    date: '2026-12-01',
+    new: [
+      'Reports, for administrators, in the left menu (under More on a phone). Pick a period (30 days, 90 days, 12 months or all time) to see how many people are registered, invited or disabled, who has signed in lately and who never has; flights, tacho, block and airborne time, landings, passengers, charges and bookings for the period; tacho hours by month; who owes money; active people who have not flown in 90 days; and a table of every person with their flying, money, bookings, sessions instructed and feedback sent, sortable by any column. Export CSV gives the same table for a spreadsheet.',
+    ],
+  },
+  {
     date: '2026-11-30',
     new: [
       'A new layout for iPhones and other phones (screens up to 760 pixels wide); computers are unchanged. A slim top bar with a Feedback button at the top right, and a tab bar at the bottom (Flight log, Calendar, More) with the rest of the menu under More. Flights, gaps, users and the other tables become cards. The calendar is a month overview with the chosen day listed underneath, and you can book from it. Forms and the date and time picker slide up from the bottom, with larger buttons and fields that stop iOS zooming in.',

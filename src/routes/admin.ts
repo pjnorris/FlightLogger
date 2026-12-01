@@ -11,6 +11,7 @@ import { HttpError, baseUrl, publicUser, requireAdmin, type Ctx, type Env } from
 import { ImportBlocked, currentSettings, runImport } from '../importAll.ts';
 import { MailError } from '../mail.ts';
 import { aboutText } from './data.ts';
+import { buildReport, reportCsv } from '../reports.ts';
 import {
   ValidationError, parseEmail, parseMaintenance, parseName, parsePlane, parseRange, parseService,
   parseFeedback,
@@ -52,6 +53,23 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     if (!store.getFeedback(c.req.param('id'))) return c.json({ error: 'Feedback not found.' }, 404);
     store.deleteFeedback(c.req.param('id'));
     return c.json({ ok: true });
+  });
+
+  /* ---------- reports ---------- */
+  const reportFor = (period: string) => {
+    const d = new Date(), p = (n: number) => String(n).padStart(2, '0');
+    return buildReport({
+      users: store.listUsers(), flights: store.listFlights(),
+      bookings: store.listBookings('0000-01-01T00:00', '9999-12-31T23:59'), feedback: store.listFeedback(),
+      rates: (id) => store.planeRates(id),
+      today: ctx.today?.() ?? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, period,
+    });
+  };
+  app.get('/api/admin/reports/users', (c) => c.json({ report: reportFor(c.req.query('period') ?? '365') }));
+  app.get('/api/admin/reports/users.csv', (c) => {
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="users-report.csv"');
+    return c.body(reportCsv(reportFor(c.req.query('period') ?? '365')));
   });
 
   /* ---------- users ---------- */

@@ -442,3 +442,16 @@ h3.sub.first{margin-top:0}
 
 .day-list{display:none}
 .top-feedback{display:none}
+
+/* reports */
+.bars{display:flex;flex-direction:column;gap:6px}
+.bar-row{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px}
+.bar-label{font-family:var(--mono);color:var(--muted)}
+.bar-track{background:var(--tint);border-radius:6px;height:14px;overflow:hidden}
+.bar-fill{display:block;height:100%;background:var(--accent);border-radius:6px}
+.bar-value{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.th-btn{all:unset;cursor:pointer;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit}
+.th-btn:hover,.th-btn:focus-visible{color:var(--accent)}
+th[aria-sort] .th-btn{color:var(--accent)}
+@media (max-width:760px){.two-col{grid-template-columns:minmax(0,1fr)}.bar-row{grid-template-columns:48px minmax(0,1fr)}.bar-value{grid-column:1/-1;white-space:normal}}
