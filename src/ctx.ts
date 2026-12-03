@@ -43,6 +43,7 @@ export function publicFlight(f: Flight) {
   return {
     id: f.id, planeId: f.planeId, userId: f.userId, date: f.date, from: f.from, to: f.to,
     off: f.off, on: f.on, takeoff: f.takeoff, land: f.land, tachoStart: f.tachoStart, tachoEnd: f.tachoEnd, kind: f.kind, passengers: f.passengers ?? 0,
+    dayTakeoffs: f.dayTakeoffs ?? 1, dayLandings: f.dayLandings ?? 1, nightTakeoffs: f.nightTakeoffs ?? 0, nightLandings: f.nightLandings ?? 0,
   };
 }
 
@@ -52,4 +53,9 @@ export const clientKey = (c: Context) => c.req.header('x-forwarded-for')?.split(
 export function baseUrl(ctx: Ctx, c: Context): string {
   const configured = ctx.store.kv('base_url');
   return (configured || new URL(c.req.url).origin).replace(/\/+$/, '');
+}
+
+/** A flight as a given person may see it: administrators get everything; others get the public fields, plus passenger names only on their own flights. */
+export function flightFor(me: { id: string; role: string }, f: Flight) {
+  return me.role === 'admin' ? f : { ...publicFlight(f), ...(f.userId === me.id ? { crew: f.crew ?? [] } : {}) };
 }

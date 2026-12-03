@@ -11,6 +11,15 @@ export async function render(view) {
     { key: 'password', label: 'New password', type: 'password', autocomplete: 'new-password', hint: 'At least 10 characters.', span: 4 },
     { key: 'again', label: 'New password again', type: 'password', autocomplete: 'new-password', span: 4 },
   ]);
+  const cur = localStorage.getItem('theme') || 'auto';
+  const setTheme = (t) => {
+    if (t === 'auto') { localStorage.removeItem('theme'); document.documentElement.removeAttribute('data-theme'); }
+    else { localStorage.setItem('theme', t); document.documentElement.setAttribute('data-theme', t); }
+  };
+  const themeRow = h('div', { class: 'bar', style: 'justify-content:flex-start;gap:14px;flex-wrap:wrap' },
+    ...[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, label]) =>
+      h('label', { style: 'display:flex;align-items:center;gap:6px' },
+        h('input', { type: 'radio', name: 'theme', value: v, checked: v === cur, onchange: () => setTheme(v) }), label)));
   const msg1 = h('div', 'err'), msg2 = h('div', 'err'), msg3 = h('div', 'err');
 
   view.append(h('div', 'wrap',
@@ -29,7 +38,10 @@ export async function render(view) {
           },
         }, 'Save'))),
       h('section', 'panel',
-        h('h2', null, 'Change password'),
+        h('h2', null, 'Appearance'),
+        h('p', { class: 'muted' }, 'Light or dark mode. This is remembered on this device.'),
+        themeRow,
+        h('h2', { style: 'margin-top:18px' }, 'Change password'),
         pw.el, msg2,
         h('div', 'bar', h('button', {
           class: 'btn primary', type: 'button',

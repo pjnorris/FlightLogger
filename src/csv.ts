@@ -1,7 +1,7 @@
 import type { Booking, Plane, Service } from './db.ts';
 import { buildLedger, derive, fmtTenths, fmtDate, hhmm, isMaintenance, type Flight, type LedgerRow, type Settings } from './calc.ts';
 
-const cell = (v: unknown) => {
+export const cell = (v: unknown) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 };
@@ -11,7 +11,7 @@ export interface Names { plane: (id?: string) => string; user: (id?: string) => 
 
 /** Same columns as the sheet, plus aircraft, pilot and the rates each flight was charged at. */
 export function exportCsv(flights: Flight[], fallback: Settings, names: Names): string {
-  const head = ['Date', 'From', 'To', 'Off Blocks', 'On Blocks', 'LogBook', 'Take Off', 'Landing', 'Airborne', 'Start', 'End', 'Tacho', 'Cost', 'Landings', 'Total', 'Paid', 'Transferred', 'Difference', 'Aircraft', 'Pilot', 'Hourly rate', 'Landing fee rate', 'Type', 'Notes', 'On board', 'Passengers'];
+  const head = ['Date', 'From', 'To', 'Off Blocks', 'On Blocks', 'LogBook', 'Take Off', 'Landing', 'Airborne', 'Start', 'End', 'Tacho', 'Cost', 'Landings', 'Total', 'Paid', 'Transferred', 'Difference', 'Aircraft', 'Pilot', 'Hourly rate', 'Landing fee rate', 'Type', 'Notes', 'On board', 'Passengers', 'Day take-offs', 'Day landings', 'Night take-offs', 'Night landings', 'Times'];
   const lines = [head.join(',')];
   // Each pilot has their own running balance.
   const byPilot = new Map<string, Flight[]>();
@@ -28,6 +28,7 @@ export function exportCsv(flights: Flight[], fallback: Settings, names: Names): 
       f.paidPence == null ? '' : pounds(f.paidPence), pounds(r.balPence),
       names.plane(f.planeId), names.user(f.userId), pounds(f.ratePence ?? fallback.ratePence), pounds(f.landingPence ?? fallback.landingPence),
       isMaintenance(f) ? 'Maintenance' : 'Flight', f.notes ?? '', 1 + (f.passengers ?? 0), f.passengers ?? 0,
+      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, 'UTC', // flight times are UTC
     ].map(cell).join(','));
   }
   return lines.join('\n') + '\n';
@@ -47,7 +48,7 @@ export function exportBookingsCsv(bookings: Booking[], names: Names): string {
 }
 
 export const DETAIL_COLUMNS: [string, string][] = [
-  ['manufacturer', 'Manufacturer / model'], ['serial', 'Serial number'], ['year', 'Year built'], ['seats', 'Seats'],
+  ['manufacturer', 'Manufacturer / model'], ['typeCode', 'ICAO type code'], ['serial', 'Serial number'], ['year', 'Year built'], ['seats', 'Seats'],
   ['engine', 'Engine'], ['propeller', 'Propeller'], ['fuel', 'Fuel grade'], ['fuelLitres', 'Usable fuel (litres)'],
   ['cruiseKt', 'Cruise (knots)'], ['emptyKg', 'Empty weight (kg)'], ['mtowKg', 'Max take-off weight (kg)'],
   ['insuranceExpiry', 'Insurance expires'], ['arcExpiry', 'ARC expires'], ['notes', 'Notes'],

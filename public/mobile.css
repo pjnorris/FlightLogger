@@ -7,7 +7,7 @@ body{font-size:16px;overscroll-behavior-y:none;-webkit-tap-highlight-color:trans
 body.more-open,body:has(dialog[open]){overflow:hidden}
 
 /* iOS zooms into any field under 16px */
-input,select,textarea,.field input,.field select,.field textarea,.footnote input{font-size:16px}
+input,select,textarea,.field input,.field select,.field textarea{font-size:16px}
 .btn,.rowbtn,select.compact{min-height:44px}
 .btn{padding:10px 16px;border-radius:10px}
 .btn.small{min-height:40px;padding:6px 14px;font-size:14px}
@@ -165,8 +165,8 @@ dialog.wide{height:94dvh}
 dialog[open]{display:flex;flex-direction:column}
 dialog>form{display:flex;flex-direction:column;flex:1;min-height:0}
 dialog::backdrop{background:rgba(8,14,19,.6)}
-.dlg-head{padding:16px 18px 12px;position:relative;flex:none}
-.dlg-head::before{content:"";position:absolute;top:6px;left:50%;width:38px;height:4px;margin-left:-19px;border-radius:2px;background:var(--line)}
+.dlg-head{padding:22px 18px 12px;position:relative;flex:none;touch-action:none;cursor:grab;user-select:none}
+.dlg-head::before{content:"";position:absolute;top:8px;left:50%;width:44px;height:5px;margin-left:-22px;border-radius:3px;background:var(--muted);opacity:.55}
 .dlg-head h2{font-size:20px;margin-top:4px}
 .dlg-body{padding:14px 18px;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .dlg-foot{flex:none;padding:12px 18px calc(12px + var(--safe-b));gap:10px;background:var(--surface)}
@@ -185,10 +185,7 @@ dialog::backdrop{background:rgba(8,14,19,.6)}
 .grid.charges .field:last-child{grid-column:1/-1}
 .dlg-2{gap:18px}
 .dlg-2>div{gap:18px}
-.footnote{gap:8px 12px}
-.footnote .money{width:130px}
 .field .money input{padding-left:28px}
-.footnote input,.footnote .money input{padding:8px 8px 8px 24px;font-size:16px;min-height:42px}
 .crewRow{flex-wrap:wrap}
 .crewRow input.pax{flex:0 0 80px;width:80px}
 .preview{font-size:14px;border-radius:12px;padding:12px 14px}
@@ -272,3 +269,70 @@ body>.card form .btn,body>.card button{min-height:50px;font-size:17px}
 .day-rows li.x,.day-rows li.u{border-left-color:var(--bad)}
 .day-rows .when{font-family:var(--mono);font-size:14px;white-space:nowrap}
 .day-rows .who{font-size:15px;min-width:0;overflow-wrap:anywhere}
+
+.rowbtn.icon{width:44px;height:44px;padding:0}
+td .row-actions{flex-wrap:nowrap;justify-content:flex-start}
+
+/* Flight log, phone: the title and Add flight share a line; month navigation first, then the three filters on one row */
+.logHead .logActions{flex:0 0 auto}
+.logHead .logActions .btn{flex:none;min-height:44px}
+.wrap>.logBar{grid-template-columns:auto 1fr 1fr}
+.logBar>.month-nav{grid-column:1/-1;order:-1}
+/* Flight log month row: ‹ month › and This month on one line */
+.logBar .month-nav,.calBar .month-nav{flex-wrap:nowrap;align-items:center}
+.logBar .month-nav .label,.calBar .month-nav .label{min-width:0;font-size:17px;text-align:center;overflow:hidden;text-overflow:ellipsis}
+.logBar .month-nav .btn.small:nth-of-type(n+3),.calBar .month-nav .btn.small:nth-of-type(n+3){flex:0 0 auto;padding-left:12px;padding-right:12px}
+/* Calendar, phone: same layout as the Flight log */
+.wrap>.calBar{grid-template-columns:auto 1fr}
+.calBar>.month-nav{grid-column:1/-1;order:-1}
+/* LogTen mappings, phone: each field is a block with its drop-down underneath at full width */
+.map-head{display:none}
+.map-row{grid-template-columns:minmax(0,1fr);gap:6px;padding:12px 0}
+.logten-map{max-width:100%;overflow-x:hidden}
+
+/* Missing tacho, phone: each gap is one card. The gap first, then the entry before and after side by side, notes, and the two actions */
+.gapTable tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"gp gp" "gg gg" "gb ga" "gn gn" "gx gx";gap:12px 14px}
+.gapTable td.gp{grid-area:gp;font-family:var(--mono);color:var(--muted)}
+.gapTable td.gg{grid-area:gg;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;background:var(--tint);margin:-12px -14px 0;padding:11px 14px;border-radius:14px 14px 0 0}
+.gapTable td.gg::before{width:100%}
+.gapTable td.gg .m{font-size:22px}
+.gapTable td.gb{grid-area:gb}
+.gapTable td.ga{grid-area:ga}
+.gapTable td.gn{grid-area:gn}
+.gapTable td.gapActions{grid-area:gx}
+.gapTable td.gapActions .row{flex-wrap:nowrap}
+.gapTable td.gapActions .btn{flex:1;min-height:44px}
+.gap-note-cell{min-width:0}
+.gap-note{min-width:0}
+.gapTable td .s{display:block}
+
+/* Audit log, phone: filters in a tidy grid, each entry a compact card (time and action, person and IP, then the details) */
+.audit-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;align-items:end;margin:8px 0}
+.audit-filters .audit-field,.audit-filters .audit-field select,.audit-filters .audit-field input{width:100%;min-width:0}
+.audit-filters .audit-search,.audit-filters>.btn{grid-column:1/-1}
+.audit-filters .audit-field input.compact{width:100%}
+.panel>.bar:has(.note){flex-wrap:nowrap}
+.panel>.bar .note{flex:1}
+.auditTable tbody tr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"aw aa" "ap ai" "ad ad";gap:6px 10px;align-items:center}
+.auditTable td::before{display:none!important}
+.auditTable td.au-when{grid-area:aw;font-size:13px;color:var(--muted)}
+.auditTable td.au-act{grid-area:aa;justify-self:end}
+.auditTable td.au-who{grid-area:ap;font-weight:600;font-size:15px}
+.auditTable td.au-ip{grid-area:ai;font-size:12px;color:var(--muted);justify-self:end}
+.auditTable td.au-det{grid-area:ad;font-size:14px;overflow-wrap:anywhere}
+.auditTable td.au-act .pill{white-space:normal;text-align:center;font-size:11px}
+
+/* Settings, Users, phone: name and status on top, email, contact and licence, role and last sign-in, then the buttons */
+.userTable tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"n s" "e e" "c l" "r ls" "a a";gap:8px 14px;align-items:start}
+.userTable td::before{margin-bottom:2px}
+.userTable td:nth-child(1){grid-area:n;font-size:17px;font-weight:600}
+.userTable td:nth-child(2){grid-area:e;color:var(--muted);overflow-wrap:anywhere}
+.userTable td:nth-child(3){grid-area:c}
+.userTable td:nth-child(4){grid-area:l}
+.userTable td:nth-child(5){grid-area:r}
+.userTable td:nth-child(6){grid-area:s;justify-self:end;text-align:right!important}
+.userTable td:nth-child(7){grid-area:ls}
+.userTable td:nth-child(8){grid-area:a}
+.userTable td:nth-child(1)::before,.userTable td:nth-child(2)::before,.userTable td:nth-child(6)::before{display:none}
+.userTable td:nth-child(8) .row-actions{flex-wrap:wrap;gap:8px}
+.userTable td:nth-child(8) .btn{flex:1 1 calc(50% - 8px);min-height:44px}

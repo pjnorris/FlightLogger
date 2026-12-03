@@ -179,6 +179,9 @@ a.btn{text-decoration:none;color:inherit;display:inline-block}
 .badge{background:var(--owe);color:#fff;border-radius:999px;font-size:11px;font-weight:600;min-width:20px;height:20px;padding:0 6px;display:inline-grid;place-items:center}
 .side .who{margin-top:auto;font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:12px}
 .side .who b{color:var(--ink);font-weight:600}
+.side .who-link{color:inherit;text-decoration:none;border-radius:6px;padding:4px 6px;margin:-4px -6px}
+.side .who-link:hover,.side .who-link[aria-current]{background:var(--accent-soft, rgba(11,98,134,.1))}
+.side .who-link:hover b,.side .who-link[aria-current] b{color:var(--accent)}
 main#view{min-width:0}
 .page-head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
 .page-head h1{font-size:24px}
@@ -199,7 +202,8 @@ select.compact{width:auto;padding:7px 10px}
 .panel .scroll{margin:0 -16px;padding:0 16px}
 .subtabs{display:flex;flex-wrap:wrap;gap:6px}
 .subtabs a{padding:7px 14px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--ink);background:var(--surface);font-weight:500;font-size:14px}
-.subtabs a:hover{border-color:var(--accent)}
+@media (hover:hover){.subtabs a:hover{border-color:var(--accent)}}
+.subtabs a:focus:not(:focus-visible){outline:none}
 .subtabs a[aria-current="page"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .banner{border:1px solid var(--owe);background:var(--tint);border-radius:10px;padding:10px 14px;font-size:14px;display:flex;flex-direction:column;gap:4px}
 .banner.info{border-color:var(--accent)}
@@ -283,12 +287,8 @@ h3.sub{margin:14px 0 6px;font-size:14px}
 .money::before{content:"£";position:absolute;left:11px;top:50%;transform:translateY(-50%);font-family:var(--mono);color:var(--muted);pointer-events:none}
 .money input{padding-left:26px}
 
-/* rates sit in a small footnote under the form */
-.footnote{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
-.footnote .money{width:110px}
-.footnote input{padding:4px 8px 4px 22px;font-size:12px;border:1px solid var(--line);background:var(--bg);border-radius:6px;width:100%;font-family:var(--mono)}
-.footnote .money::before{left:8px;font-size:12px}
-.money input[readonly]{background:var(--tint);color:var(--ink);cursor:default}
+.money input[readonly],input.pax[readonly]{background:var(--tint);color:var(--ink);cursor:default;pointer-events:none;user-select:none}
+input:disabled,select:disabled{pointer-events:none}
 
 .grid.charges{grid-template-columns:repeat(3,minmax(0,1fr))}
 #f-total{font-weight:600}
@@ -341,8 +341,8 @@ dialog.wide{width:min(940px,calc(100% - 32px))}
 .dlg-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:0;align-items:stretch}
 .dlg-2>div:first-child{padding-right:24px}
 .dlg-2>div+div{padding-left:24px;border-left:1px solid var(--line)}
-.dlg-2 legend{float:left;width:100%;padding-bottom:6px;margin-bottom:10px;border-bottom:1px solid var(--line)}
-.dlg-2 legend+*{clear:both}
+.dlg-2 legend,#rates legend{float:left;width:100%;padding-bottom:6px;margin-bottom:10px;border-bottom:1px solid var(--line)}
+.dlg-2 legend+*,#rates legend+*{clear:both}
 h3.sub.first{margin-top:0}
 .dlg-2>div{display:flex;flex-direction:column;gap:16px;min-width:0}
 @media (max-width:760px){.dlg-2{grid-template-columns:minmax(0,1fr);gap:16px}.dlg-2>div:first-child{padding-right:0}.dlg-2>div+div{padding-left:0;border-left:0;border-top:1px solid var(--line);padding-top:16px}}
@@ -460,3 +460,84 @@ td.wrap-ok{white-space:normal;min-width:12em;max-width:28em;color:var(--muted)}
 /* build number, small and out of the way */
 .side .ver{font-family:var(--mono);font-size:10px;color:var(--muted);opacity:.6;padding-top:6px;letter-spacing:.02em}
 .side .ver:empty{display:none}
+.audit-filters{align-items:flex-end;margin:12px 0}
+.audit-field{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.audit-field input.compact{width:auto;padding:7px 10px}
+.gap-note-cell{min-width:220px}
+.gap-note{width:100%;min-width:200px;resize:vertical;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel,transparent);font-size:13px}
+.gap-note:focus{outline:2px solid var(--accent);outline-offset:0}
+.note-state{display:block;min-height:1.2em}
+.logten-list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;max-height:45vh;overflow:auto;margin:10px 0}
+.logten-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.logten-row:last-child{border-bottom:0}
+.logten-main{flex:1;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.logten-main .s{flex-basis:100%;font-size:12px;color:var(--muted)}
+.logten-opt{font-size:13px;color:var(--muted)}
+.logten-links{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.logten-links .btn{text-align:center;text-decoration:none}
+.rowbtn.icon{width:32px;height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.rowbtn.icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rowbtn.icon.sent{color:var(--ok)}
+.rowbtn.icon.changed{color:var(--owe);border-color:var(--owe)}
+td .row-actions{justify-content:flex-end}
+.crewTag{flex:0 0 28px;font-size:11px;color:var(--muted,inherit);text-align:center}
+.crewTag.pic{flex-basis:34px;font-weight:700;color:#fff;background:var(--accent,#2f6fdb);border-radius:4px;padding:4px 0}
+.picRow input{font-weight:600}
+/* Tacho start, end and landings share the row evenly, landings at the far end */
+.grid.tacho3{grid-template-columns:repeat(auto-fit,minmax(90px,1fr))}
+#dlgTitle:focus,#dlgTitle:focus-visible{outline:none}
+/* Greyed, calculated fields cannot be clicked, focused or reached through their label */
+input[readonly]:not(.dtp-input),input:disabled,select:disabled{pointer-events:none;user-select:none;caret-color:transparent}
+.field:has(input[readonly]:not(.dtp-input)) label,.field:has(input:disabled) label,.field:has(select:disabled) label{pointer-events:none}
+legend .sunInfo{display:inline-flex;gap:14px;margin-left:14px;font-size:12px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted,inherit)}
+.sunItem{display:inline-flex;align-items:center;gap:5px}
+.sunItem b{color:var(--ink)}
+.sunIcon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
+.sunItem:first-child .sunIcon{color:#e0a020}.sunItem:last-child .sunIcon{color:#d9703a}
+/* Flight log header: title, the LogTen icon and the main Add flight button on one line */
+.logHead{flex-wrap:nowrap}
+.logActions{display:flex;gap:8px;align-items:center}
+.logActions .rowbtn.icon{width:40px;height:40px}
+.sendchoice{display:flex;flex-direction:column;gap:10px}
+.choice{display:flex;flex-direction:column;gap:3px;text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px 16px;color:var(--ink);font:inherit;cursor:pointer}
+.choice:hover,.choice:focus-visible{border-color:var(--accent)}
+.choice span{font-size:13px;color:var(--muted)}
+/* LogTen field mappings */
+.map-cat{border:1px solid var(--line);border-radius:10px;margin:10px 0;padding:0 12px}
+.map-cat>summary{cursor:pointer;padding:12px 0;font-weight:600}
+.map-cat>summary .s{font-weight:400;color:var(--muted);font-size:13px}
+.map-rows{display:flex;flex-direction:column;padding-bottom:8px}
+.map-head,.map-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.map-head{border-top:0;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding-bottom:4px}
+.map-name{display:flex;flex-direction:column;gap:1px;min-width:0}
+.map-name .mono{overflow-wrap:anywhere}
+.map-name .s{color:var(--muted);font-size:12px}
+.map-row select{width:100%;min-width:0}
+.map-row.mapped .map-name b{color:var(--accent)}
+
+/* year view in the pickers */
+.dtp-title,.monthBtn{background:transparent;border:0;color:inherit;font:inherit;font-weight:600;cursor:pointer;border-radius:8px;padding:4px 8px}
+@media (hover:hover){.dtp-title:hover,.monthBtn:hover{background:var(--tint)}}
+.monthBtn{text-decoration:underline dotted;text-underline-offset:4px}
+.dtp-months{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.dtp-months .d{border:0;background:transparent;color:inherit;border-radius:8px;padding:12px 0;font:inherit;cursor:pointer}
+@media (hover:hover){.dtp-months .d:hover{background:var(--tint)}}
+.dtp-months .d.today{outline:1px solid var(--accent)}
+.dtp-months .d.on{background:var(--accent);color:var(--on-accent)}
+
+/* remembered passengers */
+.paxField{flex:1;min-width:0;position:relative}
+.crewRow .paxField input{width:100%}
+.ac li.paxItem{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.paxDel{border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;padding:2px 10px;border-radius:6px;cursor:pointer}
+@media (hover:hover){.paxDel:hover{background:var(--tint);color:var(--ink)}}
+.paxField .paxClear{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;padding:4px 10px;border-radius:6px;cursor:pointer}
+.paxField input:placeholder-shown + .paxClear{display:none}
+.paxField input{padding-right:36px}
+@media (hover:hover){.paxField .paxClear:hover{background:var(--tint);color:var(--ink)}}
+
+/* flight summary grid */
+.preview{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 14px}
+.preview .pv{display:flex;flex-direction:column;gap:2px;min-width:0}
+.preview .pv span{font-family:var(--sans,inherit);font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.preview .pv b{font-size:16px}

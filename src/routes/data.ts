@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { setCookie } from 'hono/cookie';
 import { randomUUID } from 'node:crypto';
 import { hashPassword, passwordProblem, verifyPassword } from '../auth.ts';
-import { HttpError, publicFlight, publicUser, type Ctx, type Env } from '../ctx.ts';
+import { HttpError, flightFor, publicUser, type Ctx, type Env } from '../ctx.ts';
 import type { Flight } from '../calc.ts';
 import { sendResetLink } from '../accountMail.ts';
 import { ValidationError, parseBooking, parseFeedback, parseFeedbackImages, parseFlight, parseLicence, parseName, parsePhone } from '../validate.ts';
@@ -26,6 +26,25 @@ function monthBounds(month: string): { from: string; to: string } {
 }
 
 /** State the signed-in user may see, account endpoints, flights and bookings. */
+const PAX_MAX = 300;
+/** A person's remembered passengers: names they have entered on flights, minus any they removed. Seeded from their past flights the first time. */
+function savedPassengers(store: Ctx['store'], userId: string): string[] {
+  const raw = store.kv('passengers:' + userId);
+  if (raw != null) { try { return (JSON.parse(raw) as unknown[]).filter((n): n is string => typeof n === 'string'); } catch { return []; } }
+  const seen = new Map<string, string>();
+  for (const f of store.listFlights()) if (f.userId === userId) for (const n of (f.crew ?? []).slice(0, 3)) { const t = n.trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+function rememberPassengers(store: Ctx['store'], userId: string, crew: string[] | undefined) {
+  const names = (crew ?? []).slice(0, 3).map((n) => n.trim()).filter(Boolean);
+  if (!names.length) return;
+  const list = savedPassengers(store, userId);
+  const have = new Set(list.map((n) => n.toLowerCase()));
+  for (const n of names) if (!have.has(n.toLowerCase())) { list.push(n); have.add(n.toLowerCase()); }
+  list.sort((a, b) => a.localeCompare(b));
+  store.setKv('passengers:' + userId, JSON.stringify(list.slice(0, PAX_MAX)));
+}
+
 export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
   const { store } = ctx;
 
@@ -101,7 +120,7 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
       me: publicUser(me),
       planes,
       users,
-      flights: admin ? flights : flights.map(publicFlight),
+      flights: flights.map((f) => flightFor(me, f)),
       maintenance: store.listMaintenance(),
       services: admin ? services : [],
       version: VERSION,
@@ -114,6 +133,16 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     if (!p || !p.active) throw new ValidationError('Choose an active aircraft.');
     return p;
   };
+
+  app.get('/api/passengers', (c) => c.json({ passengers: savedPassengers(store, c.get('user').id) }));
+  app.delete('/api/passengers', async (c) => {
+    const me = c.get('user');
+    const { name } = (await c.req.json().catch(() => ({}))) as { name?: string };
+    if (typeof name !== 'string' || !name.trim()) return c.json({ error: 'Name needed.' }, 400);
+    const list = savedPassengers(store, me.id).filter((n) => n.toLowerCase() !== name.trim().toLowerCase());
+    store.setKv('passengers:' + me.id, JSON.stringify(list));
+    return c.json({ passengers: list });
+  });
 
   app.post('/api/flights', async (c) => {
     const me = c.get('user');
@@ -133,8 +162,9 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
       delete f.ratePence; delete f.landingPence;
     }
     store.insertFlight(f);
+    rememberPassengers(store, f.userId || me.id, f.crew);
     const saved = store.getFlight(f.id)!;
-    return c.json({ flight: admin ? saved : publicFlight(saved) }, 201);
+    return c.json({ flight: flightFor(me, saved) }, 201);
   });
 
   app.put('/api/flights/:id', async (c) => {
@@ -161,8 +191,9 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
       f.landings = f.to !== old.to && plane ? (f.to === plane.home ? 1 : 0) : old.landings;
     }
     store.updateFlight(f);
+    rememberPassengers(store, f.userId || me.id, f.crew);
     const saved = store.getFlight(id)!;
-    return c.json({ flight: admin ? saved : publicFlight(saved) });
+    return c.json({ flight: flightFor(me, saved) });
   });
 
   app.delete('/api/flights/:id', (c) => {

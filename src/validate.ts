@@ -25,6 +25,21 @@ export function parseFlight(body: any, id?: string, existing?: Flight): Flight {
   const pax = body.passengers == null || body.passengers === '' ? 0 : Number(body.passengers);
   if (!Number.isInteger(pax) || pax < 0 || pax > 20) throw new ValidationError('Passengers must be a whole number from 0 to 20.');
   f.passengers = pax;
+  // Names of passengers 2, 3 and 4. Left as they were if a form does not send them. A named passenger counts as a passenger.
+  if (Array.isArray(body.crew)) {
+    // Slots 0 to 2 are passengers 2 to 4; slot 3 is the PIC's name when it differs from the account name.
+    const names = body.crew.slice(0, 4).map((n: unknown) => (typeof n === 'string' ? n.trim().slice(0, 60) : ''));
+    while (names.length && !names[names.length - 1]) names.pop();
+    f.crew = names;
+  } else f.crew = existing?.crew ?? [];
+  f.passengers = Math.max(f.passengers, (f.crew ?? []).slice(0, 3).filter(Boolean).length);
+  // Take-offs and landings by day and night. Left as they were if a form does not send them; a new flight starts with one of each by day.
+  const count = (k: 'dayTakeoffs' | 'dayLandings' | 'nightTakeoffs' | 'nightLandings', dflt: number) => {
+    const v = body[k] == null || body[k] === '' ? (existing?.[k] ?? dflt) : Number(body[k]);
+    if (!Number.isInteger(v) || v < 0 || v > 20) throw new ValidationError('Take-offs and landings must be whole numbers from 0 to 20.');
+    f[k] = v;
+  };
+  count('dayTakeoffs', 1); count('dayLandings', 1); count('nightTakeoffs', 0); count('nightLandings', 0);
   if (typeof body.planeId === 'string' && body.planeId) f.planeId = body.planeId;
   if (typeof body.userId === 'string' && body.userId) f.userId = body.userId;
   const rate = int(body.ratePence), landing = int(body.landingPence);
@@ -80,7 +95,7 @@ export function parseLicence(v: unknown): string {
 /** Details recorded about an aircraft: key, label-free validation kind. */
 export const PLANE_DETAILS: Record<string, 'text' | 'date' | 'number'> = {
   manufacturer: 'text', serial: 'text', year: 'number', engine: 'text', propeller: 'text', seats: 'number',
-  fuel: 'text', fuelLitres: 'number', mtowKg: 'number', emptyKg: 'number', cruiseKt: 'number',
+  typeCode: 'text', fuel: 'text', fuelLitres: 'number', mtowKg: 'number', emptyKg: 'number', cruiseKt: 'number',
   insuranceExpiry: 'date', arcExpiry: 'date', notes: 'text',
 };
 

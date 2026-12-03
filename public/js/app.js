@@ -7,14 +7,15 @@ import * as gaps from './gaps.js';
 import * as releasenotes from './releasenotes.js';
 import * as feedback from './feedback.js';
 import * as reports from './reports.js';
+import * as audit from './audit.js';
 import { openAbout } from './about.js';
 
-const views = { log, calendar, gaps, settings, reports, releasenotes, feedback, account };
+const views = { log, calendar, gaps, settings, reports, audit, releasenotes, feedback, account };
 
 function route() {
   const parts = (location.hash.replace(/^#\/?/, '') || 'log').split('/');
   let name = parts[0];
-  if (!views[name] || ((name === 'settings' || name === 'gaps' || name === 'reports' || name === 'releasenotes' || name === 'feedback') && !isAdmin())) { name = 'log'; parts[0] = 'log'; }
+  if (!views[name] || ((name === 'settings' || name === 'gaps' || name === 'reports' || name === 'audit' || name === 'releasenotes' || name === 'feedback') && !isAdmin())) { name = 'log'; parts[0] = 'log'; }
   return { name, parts };
 }
 
@@ -24,8 +25,7 @@ function renderChrome(name) {
   nav.replaceChildren();
   nav.append(h('button', { class: 'btn primary nav-feedback', type: 'button', onclick: () => feedback.openFeedback(() => (route().name === 'feedback' ? app.rerender() : undefined)) }, 'Give feedback'));
   const links = [['log', 'Flight log'], ['calendar', 'Calendar']];
-  if (isAdmin()) links.push(['gaps', 'Missing tacho'], ['reports', 'Reports'], ['settings', 'Settings'], ['releasenotes', 'Release notes'], ['feedback', 'Feedback']);
-  links.push(['account', 'Account']);
+  if (isAdmin()) links.push(['reports', 'Reports'], ['gaps', 'Missing tacho'], ['audit', 'Audit log'], ['feedback', 'Feedback'], ['releasenotes', 'Release notes'], ['settings', 'Settings']);
   for (const [id, label] of links) {
     const a = h('a', { href: '#/' + id, class: id === 'log' || id === 'calendar' ? 'in-tabbar' : null }, label);
     if (id === name) a.setAttribute('aria-current', 'page');
@@ -38,7 +38,7 @@ function renderChrome(name) {
   ver.title = S.version?.commit ? 'Commit ' + S.version.commit + ', ' + S.version.built : '';
   const who = $('#who');
   who.replaceChildren(
-    h('div', null, h('b', null, S.me.name), h('br'), S.me.role === 'admin' ? 'Administrator' : 'Pilot'),
+    h('a', { class: 'who-link', href: '#/account', title: 'Your account', 'aria-current': name === 'account' ? 'page' : null }, h('b', null, S.me.name), h('br'), S.me.role === 'admin' ? 'Administrator' : 'Pilot'),
     h('button', { class: 'btn small', type: 'button', onclick: async () => { await api('/api/logout', 'POST'); location.href = '/login'; } }, 'Sign out'),
   );
 }
@@ -91,7 +91,7 @@ async function render(reload = false) {
   try {
     if (reload) await loadState();
     const { name, parts } = route();
-    document.title = { log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', settings: 'Settings', reports: 'Reports', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account' }[name] + ' – Flight log';
+    document.title = { log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', settings: 'Settings', reports: 'Reports', audit: 'Audit log', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account' }[name] + ' – Flight log';
     renderChrome(name);
     const view = $('#view');
     view.replaceChildren();

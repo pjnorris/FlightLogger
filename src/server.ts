@@ -15,6 +15,7 @@ const PORT = Number(env.PORT ?? 3000);
 const DB_PATH = env.DB_PATH ?? join(ROOT, 'data', 'flightlogger.db');
 
 const store = new Store(DB_PATH);
+store.pruneAudit(730); // keep two years of the audit log
 const secret = ensureSecret(store, env.SESSION_SECRET);
 const { admin, generatedPassword } = ensureAdmin(store, env);
 if (generatedPassword) {

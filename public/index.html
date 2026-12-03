@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/mobile.css" media="(max-width: 760px), (max-height: 500px) and (max-width: 950px)">
 </head>
@@ -35,7 +36,7 @@
 <!-- Flight editor -->
 <dialog id="dlg" class="wide" aria-labelledby="dlgTitle">
   <form id="form" method="dialog" novalidate>
-    <div class="dlg-head"><h2 id="dlgTitle">Add flight</h2></div>
+    <div class="dlg-head"><h2 id="dlgTitle" tabindex="-1" autofocus>Add flight</h2></div>
     <div class="dlg-body">
      <div class="dlg-2">
       <div>
@@ -43,7 +44,7 @@
         <legend>Flight</legend>
         <div class="grid">
           <div class="field span2"><label for="f-plane">Aircraft</label><select id="f-plane"></select></div>
-          <div class="field span2"><label for="f-date">Date</label><input id="f-date" type="text" required><span class="hint" id="f-dayname" aria-live="polite"></span></div>
+          <div class="field span2"><label for="f-date">Date (UTC)</label><input id="f-date" type="text" required><span class="hint" id="f-dayname" aria-live="polite"></span></div>
           <div class="field span2" id="pilotField"><label for="f-user" id="pilotLabel">Pilot</label><select id="f-user"></select></div>
           <div class="field span2 adminOnly"><label for="f-kind">Type</label><select id="f-kind"><option value="flight">Flight</option><option value="maintenance">Maintenance (not charged)</option></select></div>
           <div class="field span2"><label for="f-from">From</label><input id="f-from" type="text" placeholder="Code or name" autocapitalize="characters" spellcheck="false" required></div>
@@ -58,20 +59,29 @@
       </div>
       <div>
       <fieldset>
-        <legend>Times</legend>
+        <legend>Times <span class="sunInfo" id="f-sun" aria-live="polite"></span></legend>
         <div class="grid">
-          <div class="field"><label for="f-off">Off blocks (24h)</label><input id="f-off" type="text"></div>
-          <div class="field"><label for="f-on">On blocks (24h)</label><input id="f-on" type="text"></div>
-          <div class="field"><label for="f-takeoff">Take off (24h)</label><input id="f-takeoff" type="text"></div>
-          <div class="field"><label for="f-land">Landing (24h)</label><input id="f-land" type="text"></div>
+          <div class="field"><label for="f-off">Off blocks (UTC)</label><input id="f-off" type="text"><span class="hint" id="f-off-local" aria-live="polite"></span></div>
+          <div class="field"><label for="f-on">On blocks (UTC)</label><input id="f-on" type="text"><span class="hint" id="f-on-local" aria-live="polite"></span></div>
+          <div class="field"><label for="f-takeoff">Take off (UTC)</label><input id="f-takeoff" type="text"><span class="hint" id="f-takeoff-local" aria-live="polite"></span></div>
+          <div class="field"><label for="f-land">Landing (UTC)</label><input id="f-land" type="text"><span class="hint" id="f-land-local" aria-live="polite"></span></div>
         </div>
       </fieldset>
       <fieldset>
         <legend>Tacho</legend>
-        <div class="grid">
+        <div class="grid tacho3">
           <div class="field"><label for="f-start">Tacho start</label><input id="f-start" type="number" step="0.1" inputmode="decimal"></div>
           <div class="field"><label for="f-end">Tacho end</label><input id="f-end" type="number" step="0.1" inputmode="decimal"><span class="hint" id="f-endhint" aria-live="polite"></span></div>
-          <div class="field span2 adminOnly chargeOnly"><label for="f-landings" id="f-landingsLabel">Landings at home airfield</label><input id="f-landings" type="number" min="0" max="20" step="1" inputmode="numeric"></div>
+          <div class="field adminOnly chargeOnly"><label for="f-landings" id="f-landingsLabel">Landings at home airfield</label><input id="f-landings" type="number" min="0" max="20" step="1" inputmode="numeric"></div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Take-offs and landings (for your logbook)</legend>
+        <div class="grid">
+          <div class="field"><label for="f-dayTo">Day take-offs</label><input id="f-dayTo" type="number" min="0" max="20" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="f-dayLd">Day landings</label><input id="f-dayLd" type="number" min="0" max="20" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="f-nightTo">Night take-offs</label><input id="f-nightTo" type="number" min="0" max="20" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="f-nightLd">Night landings</label><input id="f-nightLd" type="number" min="0" max="20" step="1" inputmode="numeric"></div>
         </div>
       </fieldset>
       <fieldset class="adminOnly chargeOnly">
@@ -93,11 +103,13 @@
      </div>
       <div class="preview" id="preview" aria-live="polite"></div>
       <div class="err" id="err" role="alert"></div>
-      <div class="footnote adminOnly chargeOnly" id="rates">
-        <span>Rates for this flight</span>
-        <label for="f-rate">Hourly rate</label><span class="money"><input id="f-rate" type="number" min="0" step="0.01" inputmode="decimal"></span>
-        <label for="f-landingFee">Landing fee</label><span class="money"><input id="f-landingFee" type="number" min="0" step="0.01" inputmode="decimal"></span>
-      </div>
+      <fieldset class="adminOnly chargeOnly" id="rates">
+        <legend>Rates for this flight</legend>
+        <div class="grid">
+          <div class="field span2"><label for="f-rate">Hourly rate</label><span class="money"><input id="f-rate" type="number" min="0" step="0.01" inputmode="decimal"></span></div>
+          <div class="field span2"><label for="f-landingFee">Landing fee</label><span class="money"><input id="f-landingFee" type="number" min="0" step="0.01" inputmode="decimal"></span></div>
+        </div>
+      </fieldset>
     </div>
     <div class="dlg-foot">
       <button id="delBtn" class="btn danger spacer" type="button" hidden>Delete flight</button>

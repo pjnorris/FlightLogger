@@ -10,6 +10,8 @@ import { ValidationError } from './validate.ts';
 import { authRoutes } from './routes/auth.ts';
 import { dataRoutes } from './routes/data.ts';
 import { adminRoutes } from './routes/admin.ts';
+import { auditMiddleware } from './audit.ts';
+import { logtenRoutes } from './routes/logten.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -52,7 +54,7 @@ export function createApp(ctx: Ctx): Hono<Env> {
     const fresh = existsSync(built) && (!existsSync(source) || statSync(built).mtimeMs >= statSync(source).mtimeMs);
     return fresh ? readFileSync(built, 'utf8') : stripTypeScriptTypes(readFileSync(source, 'utf8'));
   };
-  app.get('/calc.js', (c) => { c.header('Content-Type', TYPES['.js']!); c.header('Cache-Control', 'no-cache'); return c.body(calcJs()); });
+  app.get('/calc.js', (c) => { c.header('Content-Type', TYPES['.js']!); c.header('Cache-Control', 'no-store'); return c.body(calcJs()); });
   app.get('/login', (c) => { c.header('Content-Type', TYPES['.html']!); return c.body(inject(readFileSync(files.get('/login.html')!, 'utf8'))); });
 
   authRoutes(app, ctx);
@@ -62,7 +64,9 @@ export function createApp(ctx: Ctx): Hono<Env> {
     if (!file) return null;
     const ext = file.slice(file.lastIndexOf('.'));
     c.header('Content-Type', TYPES[ext] ?? 'application/octet-stream');
-    c.header('Cache-Control', 'no-cache');
+    // Pages, styles and scripts change with every release: no-store so a proxy such as Cloudflare (which caches by file
+    // extension) never serves an old copy next to a new page. The rest (images, data lists) may be revalidated.
+    c.header('Cache-Control', ['.html', '.css', '.js'].includes(ext) ? 'no-store' : 'no-cache');
     return c.body(ext === '.html' ? inject(readFileSync(file, 'utf8')) : readFileSync(file));
   };
 
@@ -101,7 +105,10 @@ export function createApp(ctx: Ctx): Hono<Env> {
     return c.json({ error: 'Something went wrong.' }, 500);
   });
 
+  app.use('/api/*', auditMiddleware(ctx));
+
   dataRoutes(app, ctx);
+  logtenRoutes(app, ctx);
   adminRoutes(app, ctx);
 
   app.get('*', (c) => {

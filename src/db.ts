@@ -1,10 +1,20 @@
 import { DatabaseSync } from 'node:sqlite';
 import { accessSync, constants, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Flight, Settings } from './calc.ts';
+import { localTimesToUtc, type Flight, type Settings } from './calc.ts';
 import { randomUUID } from 'node:crypto';
 
-export const MIGRATIONS: string[] = [
+/** Flight times used to be kept as UK local time. They are now UTC, and the date is the UTC date. Used by the migration and when restoring an older backup. */
+export function convertFlightTimesToUtc(db: DatabaseSync) {
+  const rows = db.prepare("SELECT id, date, off_blocks, on_blocks, take_off, landing FROM flights WHERE off_blocks <> '' OR on_blocks <> '' OR take_off <> '' OR landing <> ''").all() as any[];
+  const update = db.prepare('UPDATE flights SET date = ?, off_blocks = ?, on_blocks = ?, take_off = ?, landing = ? WHERE id = ?');
+  for (const r of rows) {
+    const u = localTimesToUtc({ date: r.date, off: r.off_blocks, on: r.on_blocks, takeoff: r.take_off, land: r.landing });
+    update.run(u.date, u.off, u.on, u.takeoff, u.land, r.id);
+  }
+}
+
+export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `CREATE TABLE settings (
      id INTEGER PRIMARY KEY CHECK (id = 1),
      rate_pence INTEGER NOT NULL,
@@ -172,8 +182,48 @@ export const MIGRATIONS: string[] = [
      data BLOB NOT NULL
    );
    CREATE INDEX feedback_images_fb ON feedback_images (feedback_id);`,
+  // Audit log for administrators. Names and targets are kept as written, with no foreign keys, so entries survive deleting the person or record.
+  `CREATE TABLE audit_log (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at TEXT NOT NULL,
+     user_id TEXT,
+     user_name TEXT NOT NULL,
+     action TEXT NOT NULL,
+     target TEXT NOT NULL DEFAULT '',
+     detail TEXT NOT NULL DEFAULT '',
+     ip TEXT NOT NULL DEFAULT ''
+   );
+   CREATE INDEX audit_at ON audit_log (at);
+   CREATE INDEX audit_action ON audit_log (action);
+   CREATE INDEX audit_user ON audit_log (user_id);`,
+  // Notes an administrator keeps about a tacho gap on the Missing tacho page. A gap is worked out from the flights, so the note is
+  // attached to the flight that comes after the gap (flights are only ever soft-deleted, so the id stays valid).
+  `CREATE TABLE gap_notes (
+     flight_id TEXT PRIMARY KEY,
+     note TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   );`,
+  // Take-offs and landings by day and night, for each pilot's own logbook. Existing flights are taken to be one day take-off and one day landing.
+  // logten_sent records which flights were sent to LogTen and what they looked like then, so a later edit can be flagged.
+  `ALTER TABLE flights ADD COLUMN day_takeoffs INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE flights ADD COLUMN day_landings INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE flights ADD COLUMN night_takeoffs INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE flights ADD COLUMN night_landings INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE logten_sent (
+     flight_id TEXT PRIMARY KEY,
+     hash TEXT NOT NULL,
+     sent_at TEXT NOT NULL
+   );`,
+  // Flight times are recorded in UTC from now on; convert the ones already saved (they were UK local time).
+  convertFlightTimesToUtc,
 ];
+/** The schema version at which flight times became UTC. A backup older than this holds local times. */
+export const UTC_TIMES_VERSION = MIGRATIONS.indexOf(convertFlightTimesToUtc) + 1;
 
+
+function parseCrew(v: unknown): string[] {
+  try { const a = JSON.parse(String(v ?? '[]')); return Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, 3) : []; } catch { return []; }
+}
 
 function parseDetails(v: unknown): Record<string, string> {
   try { const o = JSON.parse(String(v ?? '{}')); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; }
@@ -233,6 +283,8 @@ export interface Maintenance {
 }
 export interface FeedbackImage { id: string; name: string; mime: string; size: number }
 export interface Feedback { id: string; userId: string | null; userName: string; category: string; message: string; createdAt: string; acknowledgedAt: string | null; acknowledgedBy: string | null; editedAt: string | null; images: FeedbackImage[] }
+export interface AuditEntry { id: number; at: string; userId: string | null; userName: string; action: string; target: string; detail: string; ip: string }
+export interface AuditQuery { category?: string; userId?: string; q?: string; from?: string; to?: string; limit?: number; offset?: number }
 export interface Block { id: string; planeId: string; start: string; end: string; reason: string }
 export interface Booking { id: string; planeId: string; userId: string; start: string; end: string; notes: string; kind: 'booking' | 'maintenance'; instructorId: string | null }
 
@@ -262,7 +314,8 @@ export class Store {
     for (let v = current; v < MIGRATIONS.length; v++) {
       this.db.exec('BEGIN');
       try {
-        this.db.exec(MIGRATIONS[v]!);
+        const m = MIGRATIONS[v]!;
+        if (typeof m === 'function') m(this.db); else this.db.exec(m);
         this.db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(v + 1);
         this.db.exec('COMMIT');
       } catch (e) {
@@ -416,6 +469,8 @@ export class Store {
       planeId: r.plane_id ?? undefined, userId: r.user_id ?? undefined,
       kind: r.kind === 'maintenance' ? 'maintenance' : 'flight', notes: r.notes ?? '',
       passengers: r.passengers ?? 0,
+      crew: parseCrew(r.crew),
+      dayTakeoffs: r.day_takeoffs ?? 1, dayLandings: r.day_landings ?? 1, nightTakeoffs: r.night_takeoffs ?? 0, nightLandings: r.night_landings ?? 0,
     };
   }
 
@@ -434,10 +489,12 @@ export class Store {
     const cur = this.planeRates(f.planeId); // new flights are stamped with the aircraft's rates today
     this.db.prepare(
       `INSERT INTO flights (id, date, from_icao, to_icao, off_blocks, on_blocks, take_off, landing, tacho_start_t10, tacho_end_t10,
-        landing_fee_applies, paid_on, paid_pence, created_at, updated_at, rate_pence, landing_pence, plane_id, user_id, kind, notes, passengers)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        landing_fee_applies, paid_on, paid_pence, created_at, updated_at, rate_pence, landing_pence, plane_id, user_id, kind, notes, passengers,
+        day_takeoffs, day_landings, night_takeoffs, night_landings, crew)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(f.id, f.date, f.from, f.to, f.off, f.on, f.takeoff, f.land, f.tachoStart, f.tachoEnd, f.landings, f.paidOn, f.paidPence, now, now,
-      f.ratePence ?? cur.ratePence, f.landingPence ?? cur.landingPence, f.planeId ?? null, f.userId ?? null, f.kind ?? 'flight', f.notes ?? '', f.passengers ?? 0);
+      f.ratePence ?? cur.ratePence, f.landingPence ?? cur.landingPence, f.planeId ?? null, f.userId ?? null, f.kind ?? 'flight', f.notes ?? '', f.passengers ?? 0,
+      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, JSON.stringify(f.crew ?? []));
   }
 
   updateFlight(f: Flight) {
@@ -445,9 +502,11 @@ export class Store {
       `UPDATE flights SET date=?, from_icao=?, to_icao=?, off_blocks=?, on_blocks=?, take_off=?, landing=?, tacho_start_t10=?, tacho_end_t10=?,
         landing_fee_applies=?, paid_on=?, paid_pence=?, updated_at=?,
         rate_pence=COALESCE(?, rate_pence), landing_pence=COALESCE(?, landing_pence),
-        plane_id=COALESCE(?, plane_id), user_id=COALESCE(?, user_id), kind=?, notes=?, passengers=? WHERE id=? AND deleted_at IS NULL`,
+        plane_id=COALESCE(?, plane_id), user_id=COALESCE(?, user_id), kind=?, notes=?, passengers=?,
+        day_takeoffs=?, day_landings=?, night_takeoffs=?, night_landings=?, crew=? WHERE id=? AND deleted_at IS NULL`,
     ).run(f.date, f.from, f.to, f.off, f.on, f.takeoff, f.land, f.tachoStart, f.tachoEnd, f.landings, f.paidOn, f.paidPence, nowIso(),
-      f.ratePence ?? null, f.landingPence ?? null, f.planeId ?? null, f.userId ?? null, f.kind ?? 'flight', f.notes ?? '', f.passengers ?? 0, f.id);
+      f.ratePence ?? null, f.landingPence ?? null, f.planeId ?? null, f.userId ?? null, f.kind ?? 'flight', f.notes ?? '', f.passengers ?? 0,
+      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, JSON.stringify(f.crew ?? []), f.id);
   }
 
   softDelete(id: string) {
@@ -580,6 +639,50 @@ export class Store {
   }
   deleteBooking(id: string) { this.db.prepare('DELETE FROM bookings WHERE id = ?').run(id); }
 
+  /* ---------- notes on tacho gaps ---------- */
+  gapNotes(): Record<string, string> {
+    return Object.fromEntries((this.db.prepare('SELECT flight_id, note FROM gap_notes').all() as { flight_id: string; note: string }[]).map((r) => [r.flight_id, r.note]));
+  }
+  setGapNote(flightId: string, note: string) {
+    if (!note) { this.db.prepare('DELETE FROM gap_notes WHERE flight_id = ?').run(flightId); return; }
+    this.db.prepare('INSERT INTO gap_notes (flight_id, note, updated_at) VALUES (?,?,?) ON CONFLICT(flight_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at')
+      .run(flightId, note, nowIso());
+  }
+
+  /* ---------- LogTen: what has been sent ---------- */
+  logtenSent(ids?: string[]): Record<string, string> {
+    const rows = this.db.prepare('SELECT flight_id, hash FROM logten_sent').all() as { flight_id: string; hash: string }[];
+    const want = ids ? new Set(ids) : null;
+    return Object.fromEntries(rows.filter((r) => !want || want.has(r.flight_id)).map((r) => [r.flight_id, r.hash]));
+  }
+  setLogtenSent(flightId: string, hash: string | null) {
+    if (hash == null) { this.db.prepare('DELETE FROM logten_sent WHERE flight_id = ?').run(flightId); return; }
+    this.db.prepare('INSERT INTO logten_sent (flight_id, hash, sent_at) VALUES (?,?,?) ON CONFLICT(flight_id) DO UPDATE SET hash = excluded.hash, sent_at = excluded.sent_at').run(flightId, hash, nowIso());
+  }
+
+  /* ---------- audit log ---------- */
+  audit(e: { userId?: string | null; userName: string; action: string; target?: string; detail?: string; ip?: string }) {
+    this.db.prepare('INSERT INTO audit_log (at, user_id, user_name, action, target, detail, ip) VALUES (?,?,?,?,?,?,?)')
+      .run(nowIso(), e.userId ?? null, e.userName, e.action, e.target ?? '', (e.detail ?? '').slice(0, 500), (e.ip ?? '').slice(0, 64));
+  }
+  private auditWhere(f: AuditQuery): { sql: string; args: string[] } {
+    const w: string[] = [], args: string[] = [];
+    if (f.category) { w.push("action LIKE ? ESCAPE '\\'"); args.push(f.category.replace(/[%_\\]/g, '\\$&') + '.%'); }
+    if (f.userId) { w.push('user_id = ?'); args.push(f.userId); }
+    if (f.from) { w.push('at >= ?'); args.push(f.from); }
+    if (f.to) { w.push('at < ?'); args.push(f.to); }
+    if (f.q) { w.push("(user_name LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\')"); const l = '%' + f.q.replace(/[%_\\]/g, '\\$&') + '%'; args.push(l, l, l, l); }
+    return { sql: w.length ? ' WHERE ' + w.join(' AND ') : '', args };
+  }
+  pruneAudit(days: number) { this.db.prepare('DELETE FROM audit_log WHERE at < ?').run(new Date(Date.now() - days * 86400000).toISOString()); }
+  listAudit(f: AuditQuery): { entries: AuditEntry[]; total: number } {
+    const { sql, args } = this.auditWhere(f);
+    const total = (this.db.prepare('SELECT COUNT(*) AS n FROM audit_log' + sql).get(...args) as { n: number }).n;
+    const rows = this.db.prepare('SELECT * FROM audit_log' + sql + ' ORDER BY id DESC LIMIT ? OFFSET ?')
+      .all(...args, Math.min(Math.max(f.limit ?? 100, 1), 100000), Math.max(f.offset ?? 0, 0)) as Record<string, any>[];
+    return { total, entries: rows.map((r) => ({ id: r.id, at: r.at, userId: r.user_id, userName: r.user_name, action: r.action, target: r.target, detail: r.detail, ip: r.ip })) };
+  }
+
   /** Consistent online copy (safe while the app is running). */
   backupTo(path: string) {
     mkdirSync(dirname(path), { recursive: true });
@@ -628,7 +731,7 @@ export class Store {
       this.db.exec('BEGIN IMMEDIATE');
       try {
         const cols = (schema: string, t: string) => (this.db.prepare(`PRAGMA ${schema}.table_info(${q(t)})`).all() as { name: string }[]).map((r) => r.name);
-        const tables = (this.db.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations'").all() as { name: string }[]).map((r) => r.name);
+        const tables = (this.db.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('schema_migrations', 'audit_log')").all() as { name: string }[]).map((r) => r.name);
         for (const t of tables) {
           const keep = t === 'app_settings' ? " WHERE key <> 'secret_key'" : '';
           this.db.exec(`DELETE FROM main.${q(t)}${keep}`);
@@ -640,6 +743,7 @@ export class Store {
           const pick = shared.map((c) => (t === 'users' && c === 'status' ? "CASE WHEN status IN ('pending_email','pending_approval') THEN 'invited' ELSE status END" : q(c))).join(', ');
           this.db.exec(`INSERT INTO main.${q(t)} (${list}) SELECT ${pick} FROM bk.${q(t)}${keep}`);
         }
+        if (info.version < UTC_TIMES_VERSION) convertFlightTimesToUtc(this.db); // an older backup holds UK local times
         if ((this.db.prepare('PRAGMA foreign_key_check').all() as unknown[]).length) throw new Error('The backup is inconsistent, so nothing was changed.');
         this.db.exec('COMMIT');
       } catch (e) {

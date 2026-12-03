@@ -12,6 +12,8 @@ import { ImportBlocked, currentSettings, runImport } from '../importAll.ts';
 import { MailError } from '../mail.ts';
 import { aboutText } from './data.ts';
 import { buildReport, reportCsv } from '../reports.ts';
+import { AUDIT_CATEGORIES } from '../audit.ts';
+import { cell } from '../csv.ts';
 import {
   ValidationError, parseEmail, parseMaintenance, parseName, parsePlane, parseRange, parseService,
   parseFeedback,
@@ -71,6 +73,44 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     c.header('Content-Disposition', 'attachment; filename="users-report.csv"');
     c.header('Cache-Control', 'no-store');
     return c.body(reportCsv(reportFor(c.req.query('period') ?? '365')));
+  });
+
+  /* ---------- notes on tacho gaps (Missing tacho page) ---------- */
+  app.get('/api/admin/gap-notes', (c) => c.json({ notes: store.gapNotes() }));
+  app.put('/api/admin/gap-notes/:flightId', async (c) => {
+    const id = c.req.param('flightId');
+    if (!store.getFlight(id)) return c.json({ error: 'Flight not found.' }, 404);
+    const body = await c.req.json();
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (note.length > 1000) throw new ValidationError('Keep a note under 1,000 characters.');
+    store.setGapNote(id, note);
+    return c.json({ ok: true });
+  });
+
+  /* ---------- audit log ---------- */
+  const auditFilter = (c: any) => {
+    const q = (k: string) => (c.req.query(k) ?? '').trim();
+    const day = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+    const cat = q('category');
+    // Dates are the server's local days; entries are stored in UTC, so compare against the UTC time of local midnight.
+    const start = (d: string) => (d ? new Date(d + 'T00:00:00').toISOString() : '');
+    const nextDay = (d: string) => (d ? new Date(new Date(d + 'T00:00:00').getTime() + 90000000).toISOString().slice(0, 10) : '');
+    return {
+      category: cat in AUDIT_CATEGORIES ? cat : '', userId: q('user'), q: q('q').slice(0, 100),
+      from: start(day(q('from'))), to: start(nextDay(day(q('to')))),
+    };
+  };
+  app.get('/api/admin/audit', (c) => {
+    const limit = Math.min(Math.max(Number(c.req.query('limit')) || 100, 1), 500);
+    const offset = Math.max(Number(c.req.query('offset')) || 0, 0);
+    return c.json({ ...store.listAudit({ ...auditFilter(c), limit, offset }), categories: AUDIT_CATEGORIES });
+  });
+  app.get('/api/admin/audit.csv', (c) => {
+    const { entries } = store.listAudit({ ...auditFilter(c), limit: 100000 });
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="audit-log.csv"');
+    c.header('Cache-Control', 'no-store');
+    return c.body([['time (UTC)', 'person', 'action', 'details', 'target', 'ip address'], ...entries.map((e) => [e.at, e.userName, e.action, e.detail, e.target, e.ip])].map((r) => r.map(cell).join(',')).join('\n') + '\n');
   });
 
   /* ---------- users ---------- */

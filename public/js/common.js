@@ -62,10 +62,14 @@ export const activeUsers = () => S.users.filter((u) => !u.status || u.status ===
 
 /* ---------- airfield names (ICAO -> name), from /airfields.json ---------- */
 let airfields = null;
+let airfieldPos = {};
 export async function loadAirfields() {
   if (airfields) return;
-  airfields = await fetch('/airfields.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  [airfields, airfieldPos] = await Promise.all([get('/airfields.json'), get('/airfield-pos.json')]);
 }
+/** ICAO -> [latitude, longitude], for the night-hours calculation. */
+export const airfieldPositions = () => airfieldPos;
 /** Short name for an ICAO code, or '' when unknown. */
 export const airfieldName = (code) =>
   (airfields?.[String(code || '').toUpperCase()] ?? '').replace(/\s+(International\s+)?(Airport|Aerodrome|Airfield|Airstrip)$/i, '');
@@ -234,6 +238,39 @@ export const optionsOf = (list, label) => list.map((x) => [x.id, label(x)]);
 export const app = { async rerender() {} };
 
 /* ---------- date and time picker: the same in every browser ---------- */
+/** A year of months to pick from: heading with year arrows, then 12 month buttons. `cur` is YYYY-MM. */
+function yearGrid(year, cur, setYear, pick) {
+  const today = todayISO().slice(0, 7);
+  return [
+    h('div', 'dtp-head',
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Previous year', onclick: () => setYear(year - 1) }, '‹'),
+      h('b', null, String(year)),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Next year', onclick: () => setYear(year + 1) }, '›')),
+    h('div', 'dtp-months', MONTHS.map((name, i) => {
+      const key = `${year}-${pad(i + 1)}`;
+      return h('button', { type: 'button', class: 'd' + (key === cur ? ' on' : '') + (key === today ? ' today' : ''), onclick: () => pick(key) }, name.slice(0, 3));
+    })),
+  ];
+}
+
+/** Opens a year view under `anchor` to choose a month (the Flight log and Calendar month labels). */
+export function monthPopup(anchor, cur, onPick) {
+  document.querySelector('.dtp.monthpop')?.remove();
+  const pop = h('div', { class: 'dtp monthpop', role: 'dialog', 'aria-label': 'Choose a month' });
+  let year = Number(cur.slice(0, 4));
+  const close = () => { pop.remove(); document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  const away = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const render = () => pop.replaceChildren(...yearGrid(year, cur, (y) => { year = y; render(); }, (key) => { close(); onPick(key); }));
+  render();
+  (anchor.closest('dialog') ?? document.body).append(pop);
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+  const below = r.bottom + 4;
+  pop.style.top = (below + pop.offsetHeight > innerHeight ? Math.max(8, r.top - pop.offsetHeight - 4) : below) + 'px';
+  setTimeout(() => { document.addEventListener('mousedown', away); document.addEventListener('keydown', esc); }, 0);
+}
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -284,23 +321,26 @@ export function dateTimeBox(input, opts = {}) {
   Object.defineProperty(input, 'value', { get: () => iso, set: (v) => { iso = v || ''; show(iso); }, configurable: true });
   input.setDateOnly = (on) => { dateOnly = !!on; show(iso); input.placeholder = dateOnly ? 'dd/mm/yyyy' : { datetime: 'dd/mm/yyyy hh:mm', date: 'dd/mm/yyyy', time: 'hh:mm' }[mode]; };
   input.classList.add('dtp-input');
-  input.readOnly = true;
+  const typeable = mode === 'time' && !matchMedia('(pointer: coarse)').matches; // time boxes can also be typed into: 0930, 9:30 or 09:30
+  input.readOnly = !typeable;
   input.autocomplete = 'off';
   if (!input.placeholder) input.placeholder = { datetime: 'dd/mm/yyyy hh:mm', date: 'dd/mm/yyyy', time: 'hh:mm' }[mode];
   if (matchMedia('(pointer: coarse)').matches) input.setAttribute('inputmode', 'none'); // touch screens use the picker, not the keyboard
 
   const minDay = opts.min ? opts.min.slice(0, 10) : '';
   let view = ''; // YYYY-MM being shown
+  let yearMode = false; // the heading was tapped: show the twelve months of a year
+  let preview = null; // time boxes: the hour and minute being typed, shown selected in the picker before they are committed
   const pop = h('div', { class: 'dtp', hidden: true, role: 'dialog', 'aria-label': 'Choose ' + (mode === 'time' ? 'a time' : mode === 'date' ? 'a date' : 'date and time') });
 
   const commit = (next) => {
-    iso = next; show(iso);
+    iso = next; preview = null; show(iso);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   };
   // current parts, with sensible defaults when empty
   const parts = () => {
-    if (mode === 'time') return { date: '', hh: iso.slice(0, 2) || '', mm: iso.slice(3, 5) || '' };
+    if (mode === 'time') return preview ?? { date: '', hh: iso.slice(0, 2) || '', mm: iso.slice(3, 5) || '' };
     const v = iso || `${minDay || todayISO()}T09:00`;
     return { date: v.slice(0, 10), hh: v.slice(11, 13) || '09', mm: v.slice(14, 16) || '00' };
   };
@@ -309,6 +349,7 @@ export function dateTimeBox(input, opts = {}) {
   const calendar = () => {
     const { date } = parts();
     const [y, m] = view.split('-').map(Number);
+    if (yearMode) return yearGrid(y, view, (ny) => { view = `${ny}-${pad(m)}`; render(); }, (key) => { view = key; yearMode = false; render(); });
     const first = new Date(y, m - 1, 1);
     const lead = (first.getDay() + 6) % 7;
     const count = Math.ceil((lead + new Date(y, m, 0).getDate()) / 7) * 7;
@@ -318,7 +359,7 @@ export function dateTimeBox(input, opts = {}) {
     return [
       h('div', 'dtp-head',
         h('button', { type: 'button', class: 'btn small', 'aria-label': 'Previous month', onclick: () => go(-1) }, '‹'),
-        h('b', null, `${MONTHS[m - 1]} ${y}`),
+        h('button', { type: 'button', class: 'dtp-title', 'aria-label': 'Choose a month or year', onclick: () => { yearMode = true; render(); } }, `${MONTHS[m - 1]} ${y}`),
         h('button', { type: 'button', class: 'btn small', 'aria-label': 'Next month', onclick: () => go(1) }, '›')),
       h('div', 'dtp-grid', ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => h('span', 'dow', d[0])),
         days.map((d) => {
@@ -373,25 +414,102 @@ export function dateTimeBox(input, opts = {}) {
   };
   function open() {
     if (!pop.hidden || input.disabled) return;
-    view = (iso || `${minDay || todayISO()}`).slice(0, 7);
+    view = (iso || `${minDay || todayISO()}`).slice(0, 7); yearMode = false;
     if (mode === 'time') view = todayISO().slice(0, 7);
     render();
     (input.closest('dialog') ?? document.body).append(pop); // a modal dialog sits in the top layer, so the picker must live inside it
     pop.hidden = false; place();
     setTimeout(() => document.addEventListener('mousedown', away), 0);
   }
-  function close() { pop.hidden = true; document.removeEventListener('mousedown', away); }
+  function close() { preview = null; pop.hidden = true; document.removeEventListener('mousedown', away); }
   function away(e) { if (!pop.contains(e.target) && e.target !== input) close(); }
 
   // Opens on click or Enter, not on focus: a dialog focuses its first field by itself and must not pop the picker open.
   input.addEventListener('click', open);
   pop.addEventListener('mousedown', (e) => e.preventDefault()); // clicks inside keep the focus on the box
   input.addEventListener('blur', (e) => { if (!pop.contains(e.relatedTarget)) close(); });
+  /** Turns what was typed into HH:MM, or null if it is not a time. */
+  const parseTyped = (t) => {
+    const m = t.trim().match(/^(\d{1,2})[:.]?(\d{2})$/) || t.trim().match(/^(\d{1,2})$/);
+    if (!m) return null;
+    const hh = Number(m[1]), mm = Number(m[2] ?? 0);
+    return hh > 23 || mm > 59 ? null : `${pad(hh)}:${pad(mm)}`;
+  };
+  const applyTyped = () => {
+    const t = proto.get.call(input);
+    if (t === fmt(iso)) return;
+    if (!t.trim()) { commit(''); return; }
+    const v = parseTyped(t);
+    if (v) commit(v); else show(iso); // not a time: put back what was there
+  };
+  if (typeable) {
+    input.addEventListener('input', (e) => {
+      if (!e.isTrusted) return; // only what the person types, not our own updates
+      const t = proto.get.call(input).trim();
+      const m = /^\d{3}$/.test(t) ? [0, t.slice(0, 1), t.slice(1)] : t.match(/^(\d{1,2})[:.]?(\d{0,2})$/);
+      const hh = m && Number(m[1]) <= 23 ? pad(Number(m[1])) : '';
+      const mm = m && m[2] && Number(m[2]) <= 59 && m[2].length === 2 ? m[2] : '';
+      preview = hh ? { date: '', hh, mm } : null;
+      if (!pop.hidden) render();
+    });
+    input.addEventListener('blur', applyTyped);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); applyTyped(); close(); }
+    });
+  }
   input.addEventListener('keydown', (e) => {
+    if (typeable) { if (e.key === 'Escape' && !pop.hidden) { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === 'ArrowDown') { e.preventDefault(); open(); } return; }
     if (e.key === 'Escape' && !pop.hidden) { e.preventDefault(); e.stopPropagation(); close(); }
     else if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); open(); }
     else if ((e.key === 'Backspace' || e.key === 'Delete') && clearable) { e.preventDefault(); commit(''); }
   });
   // remove the picker with its dialog
   new MutationObserver(() => { if (!input.isConnected) { close(); pop.remove(); } }).observe(document.body, { childList: true, subtree: true });
+}
+
+/* ---------- small line icons (fixed markup, no user data) ---------- */
+const GLYPHS = {
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14 7l3 3"/></svg>',
+  logten: '<svg viewBox="0 0 24 24"><path d="M12 15V4"/><path d="M8 8l4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>',
+};
+export function iconButton(kind, label, onclick, cls = '') {
+  const b = h('button', { class: 'rowbtn icon ' + cls, type: 'button', 'aria-label': label, title: label, onclick });
+  b.innerHTML = GLYPHS[kind];
+  return b;
+}
+
+// A read-only calculated field never takes the focus, whatever way it is reached (click, label, touch).
+document.addEventListener('focusin', (e) => { const t = e.target; if (t instanceof HTMLInputElement && t.readOnly && !t.classList.contains('dtp-input')) t.blur(); });
+
+/* On a phone every dialog is a bottom sheet: drag its top (the handle and title) down to close it. */
+{
+  const phone = matchMedia('(max-width: 760px), (max-height: 500px) and (max-width: 950px)');
+  let drag = null;
+  const setY = (dlg, y, ms) => { dlg.style.transition = ms ? `transform ${ms}ms ease-out` : 'none'; dlg.style.transform = y ? `translateY(${y}px)` : ''; };
+  document.addEventListener('pointerdown', (e) => {
+    const head = phone.matches && e.target instanceof Element ? e.target.closest('.dlg-head') : null;
+    const dlg = head?.closest('dialog[open]');
+    if (!dlg || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    drag = { dlg, head, id: e.pointerId, y0: e.clientY, dy: 0, t0: e.timeStamp };
+    head.setPointerCapture(e.pointerId);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.dy = Math.max(0, e.clientY - drag.y0);
+    setY(drag.dlg, drag.dy);
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { dlg, dy, t0 } = drag; drag = null;
+    const fast = dy > 40 && dy / Math.max(1, e.timeStamp - t0) > 0.6; // a quick flick down also closes
+    if (e.type !== 'pointercancel' && (dy > 110 || fast)) {
+      setY(dlg, dlg.offsetHeight, 160);
+      setTimeout(() => {
+        dlg.style.transform = ''; dlg.style.transition = '';
+        if (dlg.dispatchEvent(new Event('cancel', { cancelable: true }))) dlg.close();
+      }, 160);
+    } else setY(dlg, 0, 180);
+  };
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
 }

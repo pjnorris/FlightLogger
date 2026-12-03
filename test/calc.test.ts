@@ -64,7 +64,7 @@ test('overpayment shows Credit', () => {
 
 test('flights are ordered by date then off blocks, whatever the input order', () => {
   const { rows } = buildLedger(seed().reverse(), S);
-  assert.deepEqual(rows.slice(0, 3).map((r) => r.f.off), ['11:16', '11:48', '13:09']);
+  assert.deepEqual(rows.slice(0, 3).map((r) => r.f.off), ['10:16', '10:48', '12:09']); // the seed's UK local times (BST), as UTC
 });
 
 test('block time wraps past midnight', () => {

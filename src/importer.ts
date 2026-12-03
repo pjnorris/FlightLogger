@@ -1,5 +1,5 @@
 /* CSV import: accepts this app's own export, the sheet's CSV download, and the seed format. */
-import { parsePence, parseTenths, type Flight } from './calc.ts';
+import { localTimesToUtc, parsePence, parseTenths, type Flight } from './calc.ts';
 
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -33,6 +33,7 @@ const ALIASES: Record<string, string> = {
   'landing fee': 'fee', 'landing fee applies': 'fee', fee: 'fee', landings: 'fee', 'landings at home': 'fee',
   paid: 'paidOn', 'paid on': 'paidOn', 'paid date': 'paidOn',
   transferred: 'paid', 'amount transferred': 'paid', 'amount paid': 'paid',
+  times: 'times', 'day take offs': 'dayTo', 'day landings': 'dayLd', 'night take offs': 'nightTo', 'night landings': 'nightLd',
   'hourly rate': 'rate', 'landing fee rate': 'landingRate', type: 'kind', notes: 'notes', aircraft: 'plane', pilot: 'pilot', passengers: 'passengers',
 };
 
@@ -74,6 +75,8 @@ export function importFlights(text: string, defaultHome = ''): { rows: ImportRow
     const get = (k: string) => (k in cols ? (r[cols[k]!] ?? '').trim() : '');
     const date = dateOf(get('date'));
     const times = (['off', 'on', 'takeoff', 'land'] as const).map((k) => timeOf(get(k)));
+    // The app's own export says its times are UTC. The sheet and other files hold UK local time, which is converted.
+    const utc = /^utc$/i.test(get('times'));
     const start = parseTenths(get('start')), end = parseTenths(get('end'));
     const from = get('from').toUpperCase(), to = get('to').toUpperCase();
     const paidOn = dateOf(get('paidOn'));
@@ -88,6 +91,10 @@ export function importFlights(text: string, defaultHome = ''): { rows: ImportRow
     else if (paidOn === null) error = 'Paid date is not a date.';
     else if (paidRaw !== '' && (paid == null || paid < 0)) error = 'Transferred is not an amount.';
     if (error) { rows.push({ line, error }); return; }
+    const t = utc || times.every((x) => !x)
+      ? { date: date!, off: times[0]!, on: times[1]!, takeoff: times[2]!, land: times[3]! }
+      : localTimesToUtc({ date: date!, off: times[0]!, on: times[1]!, takeoff: times[2]!, land: times[3]! });
+    const count = (k: string) => Math.min(20, Math.max(0, Math.round(Number(get(k))) || 0));
     const feeRaw = get('fee').toLowerCase();
     // A number is the landing count; yes/true mean one landing; no column means one when it ends at the home airfield.
     const landings = 'fee' in cols ? (/^\d+$/.test(feeRaw) ? Math.min(20, Number(feeRaw)) : ['yes', 'true', 'y'].includes(feeRaw) ? 1 : 0) : (to === defaultHome ? 1 : 0);
@@ -97,10 +104,13 @@ export function importFlights(text: string, defaultHome = ''): { rows: ImportRow
       line, plane: get('plane'), pilot: get('pilot'),
       flight: {
         ...(rate != null ? { ratePence: rate } : {}), ...(landingRate != null ? { landingPence: landingRate } : {}),
-        date: date!, from, to, off: times[0]!, on: times[1]!, takeoff: times[2]!, land: times[3]!,
+        date: t.date, from, to, off: t.off, on: t.on, takeoff: t.takeoff, land: t.land,
         tachoStart: start, tachoEnd: end, landings: kind === 'maintenance' ? 0 : landings, paidOn: kind === 'maintenance' ? '' : paidOn ?? '', paidPence: kind === 'maintenance' ? null : paid,
         kind, notes: get('notes').slice(0, 300),
         passengers: Math.min(20, Math.max(0, Math.round(Number(get('passengers'))) || 0)),
+        ...(['dayTo', 'dayLd', 'nightTo', 'nightLd'].some((k) => k in cols) ? {
+          dayTakeoffs: count('dayTo'), dayLandings: count('dayLd'), nightTakeoffs: count('nightTo'), nightLandings: count('nightLd'),
+        } : {}),
       },
     });
   });

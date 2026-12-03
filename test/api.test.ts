@@ -403,8 +403,8 @@ test('CSV export keeps a running balance per pilot', async () => {
   assert.equal(csv.length, 3);
   assert.match(csv[0]!, /Aircraft,Pilot,Hourly rate/);
   // each flight is its pilot's first, so the balance is that flight's own charge. The admin's has no landing fee set, Pat's follows the destination.
-  assert.match(csv[1]!, /,180\.00,G-ABCD,Administrator,180\.00,24\.00,Flight,,1,0$/);
-  assert.match(csv[2]!, /,204\.00,G-ABCD,Pat Pilot,180\.00,24\.00,Flight,,1,0$/);
+  assert.match(csv[1]!, /,180\.00,G-ABCD,Administrator,180\.00,24\.00,Flight,,1,0,1,1,0,0,UTC$/);
+  assert.match(csv[2]!, /,204\.00,G-ABCD,Pat Pilot,180\.00,24\.00,Flight,,1,0,1,1,0,0,UTC$/);
 });
 
 test('the account page: change password signs out other sessions but not this one', async () => {
@@ -563,7 +563,7 @@ test('passengers default to 0, are validated, and count towards the number on bo
   assert.equal(store.getFlight(two.json.flight.id)!.passengers, 2);
   for (const bad of [-1, 21, 1.5, 'x']) assert.equal((await call(app, 'POST', '/api/flights', flightBody(plane.id, { passengers: bad }), pat.cookie)).res.status, 400);
   const csv = (await (await app.request('/api/admin/export.csv', { headers: { cookie: adminCookie } })).text()).split('\n');
-  assert.ok(csv.some((l) => l.endsWith(',Flight,,3,2')), 'pilot + 2 passengers = 3 on board');
+  assert.ok(csv.some((l) => l.endsWith(',Flight,,3,2,1,1,0,0,UTC')), 'pilot + 2 passengers = 3 on board');
 });
 
 test('aircraft details and the service record: admins record them, pilots never see them', async () => {
@@ -946,4 +946,191 @@ test('API answers, including CSV exports, tell browsers and proxies not to cache
     assert.equal(r.res.headers.get('cache-control'), 'no-store', path);
   }
   assert.equal((await call(app, 'GET', '/api/state')).res.headers.get('cache-control'), 'no-store'); // signed out too
+});
+
+test('audit log: sign in and out, bookings, flights, and admin-only access', async () => {
+  const { app, store } = setup();
+  const bad = await call(app, 'POST', '/api/login', { email: 'boss@club.test', password: 'wrong-password-here' });
+  assert.equal(bad.res.status, 401);
+  const unknown = await call(app, 'POST', '/api/login', { email: 'nobody@club.test', password: 'whatever-it-is' });
+  assert.equal(unknown.res.status, 401);
+  const admin = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, admin);
+  const plane = store.listPlanes()[0]!;
+  const b = await call(app, 'POST', '/api/bookings', { planeId: plane.id, start: '2026-08-05T10:00', end: '2026-08-05T12:00' }, pat.cookie);
+  assert.equal(b.res.status, 201, b.text);
+  const del = await call(app, 'DELETE', `/api/bookings/${b.json.booking.id}`, undefined, pat.cookie);
+  assert.equal(del.res.status, 200);
+  // A request that fails is not recorded as a change.
+  const none = await call(app, 'DELETE', '/api/bookings/nope', undefined, pat.cookie);
+  assert.equal(none.res.status, 404);
+  await call(app, 'POST', '/api/logout', {}, pat.cookie);
+
+  const r = await call(app, 'GET', '/api/admin/audit?limit=200', undefined, admin);
+  assert.equal(r.res.status, 200, r.text);
+  const actions = r.json.entries.map((e: any) => e.action) as string[];
+  for (const a of ['auth.login-failed', 'auth.login', 'user.create', 'user.invite', 'auth.register', 'calendar.booking-create', 'calendar.booking-delete', 'auth.logout']) assert.ok(actions.includes(a), `missing ${a}: ${actions}`);
+  assert.equal(actions.filter((a) => a === 'calendar.booking-delete').length, 1);
+  assert.ok(r.json.entries.find((e: any) => e.action === 'auth.login-failed' && /No account/.test(e.detail)));
+  const made = r.json.entries.find((e: any) => e.action === 'calendar.booking-create');
+  assert.equal(made.userName, 'Pat Pilot');
+  assert.match(made.detail, new RegExp(plane.registration));
+  // No password or token ever lands in the log.
+  assert.ok(!/another-long-password|correct-horse|invite=/.test(JSON.stringify(r.json.entries)));
+
+  const cal = await call(app, 'GET', '/api/admin/audit?category=calendar', undefined, admin);
+  assert.ok(cal.json.entries.length === 2 && cal.json.entries.every((e: any) => e.action.startsWith('calendar.')));
+  const search = await call(app, 'GET', '/api/admin/audit?q=Pat', undefined, admin);
+  assert.ok(search.json.entries.length > 0 && search.json.total === search.json.entries.length);
+  const csv = await call(app, 'GET', '/api/admin/audit.csv', undefined, admin);
+  assert.match(csv.text, /calendar\.booking-create/);
+
+  // Only administrators may read it, and the export is itself recorded.
+  const pat2 = await login(app, 'pat@club.test', 'another-long-password');
+  assert.equal((await call(app, 'GET', '/api/admin/audit', undefined, pat2)).res.status, 403);
+});
+
+test('audit log keeps entries for people who no longer exist, and old entries can be pruned', () => {
+  const store = new Store(':memory:');
+  store.audit({ userId: 'gone', userName: 'Old Pilot', action: 'flight.create', detail: 'x' });
+  assert.equal(store.listAudit({}).total, 1);
+  assert.equal(store.listAudit({ userId: 'gone' }).total, 1);
+  store.pruneAudit(-1);
+  assert.equal(store.listAudit({ category: 'flight' }).total, 0);
+});
+
+test('notes on tacho gaps: admin only, saved, cleared, and kept with the flight', async () => {
+  const { app, store } = setup();
+  const admin = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, admin);
+  const plane = store.listPlanes()[0]!;
+  const fl = (n: number, s: number, e: number) => ({ planeId: plane.id, date: '2026-07-0' + n, from: 'EGLK', to: 'EGLK', off: '10:00', on: '11:00', takeoff: '10:05', land: '10:55', tachoStart: s, tachoEnd: e, landings: 1 });
+  const a = await call(app, 'POST', '/api/flights', fl(1, 100, 101), admin);
+  const b = await call(app, 'POST', '/api/flights', fl(2, 105, 106), admin);
+  assert.equal(b.res.status, 201, b.text);
+  const id = b.json.flight.id;
+  assert.equal((await call(app, 'PUT', `/api/admin/gap-notes/${id}`, { note: '  Club trip, ask Iain  ' }, admin)).res.status, 200);
+  assert.deepEqual((await call(app, 'GET', '/api/admin/gap-notes', undefined, admin)).json.notes, { [id]: 'Club trip, ask Iain' });
+  assert.equal((await call(app, 'PUT', `/api/admin/gap-notes/${id}`, { note: 'x'.repeat(1001) }, admin)).res.status, 400);
+  assert.equal((await call(app, 'PUT', '/api/admin/gap-notes/nope', { note: 'x' }, admin)).res.status, 404);
+  assert.equal((await call(app, 'PUT', `/api/admin/gap-notes/${id}`, { note: 'no' }, pat.cookie)).res.status, 403);
+  assert.equal((await call(app, 'PUT', `/api/admin/gap-notes/${id}`, { note: '' }, admin)).res.status, 200);
+  assert.deepEqual((await call(app, 'GET', '/api/admin/gap-notes', undefined, admin)).json.notes, {});
+  void a;
+});
+
+test('LogTen: a pilot prepares and marks their own flights; edits show as changed; others are refused', async () => {
+  const { app, store } = setup();
+  const admin = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, admin);
+  const plane = store.listPlanes()[0]!;
+  const body = { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '11:16', on: '11:47', takeoff: '11:23', land: '11:45', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
+  const mine = await call(app, 'POST', '/api/flights', { ...body, nightLandings: 1 }, pat.cookie);
+  assert.equal(mine.res.status, 201, mine.text);
+  assert.equal(mine.json.flight.dayLandings, 1, 'defaults to one day landing');
+  assert.equal(mine.json.flight.nightLandings, 1);
+  const bad = await call(app, 'POST', '/api/flights', { ...body, dayLandings: 99 }, pat.cookie);
+  assert.equal(bad.res.status, 400);
+  const theirs = await call(app, 'POST', '/api/flights', { ...body, userId: admin && store.listUsers().find((u) => u.role === 'admin')!.id }, admin);
+  const id = mine.json.flight.id;
+
+  const prep = await call(app, 'POST', '/api/logten/links', { ids: [id, theirs.json.flight.id] }, pat.cookie);
+  assert.equal(prep.res.status, 200, prep.text);
+  assert.equal(prep.json.count, 1);
+  assert.equal(prep.json.skipped.length, 1);
+  assert.match(prep.json.warnings[0], /no ICAO type code/);
+  const pkg = JSON.parse(decodeURIComponent(prep.json.links[0].url.split('package=')[1]));
+  assert.equal(pkg.entities[0].flight_key, 'flightlog:' + id);
+  assert.equal(pkg.entities[0].flight_nightLandings, 1);
+  assert.equal(pkg.entities[0].flight_remarks, 'Imported from Flight Log');
+
+  assert.deepEqual((await call(app, 'GET', '/api/logten/status', undefined, pat.cookie)).json.status, {});
+  assert.equal((await call(app, 'POST', '/api/logten/sent', { ids: [id] }, pat.cookie)).res.status, 200);
+  assert.deepEqual((await call(app, 'GET', '/api/logten/status', undefined, pat.cookie)).json.status, { [id]: 'sent' });
+  // Changing something LogTen holds flags it; changing something it does not hold does not.
+  await call(app, 'PUT', `/api/flights/${id}`, { ...body, nightLandings: 1, land: '11:46' }, pat.cookie);
+  assert.deepEqual((await call(app, 'GET', '/api/logten/status', undefined, pat.cookie)).json.status, { [id]: 'changed' });
+  await call(app, 'POST', '/api/logten/sent', { ids: [id] }, pat.cookie);
+  assert.deepEqual((await call(app, 'GET', '/api/logten/status', undefined, pat.cookie)).json.status, { [id]: 'sent' });
+
+  // Editing a flight from a form that does not send the counts keeps them.
+  const keep = await call(app, 'PUT', `/api/flights/${id}`, { ...body, land: '11:46' }, pat.cookie);
+  assert.equal(keep.json.flight.nightLandings, 1);
+  const audit = await call(app, 'GET', '/api/admin/audit?category=logten', undefined, admin);
+  assert.deepEqual(audit.json.entries.map((e: any) => e.action).sort(), ['logten.prepare', 'logten.sent', 'logten.sent']);
+});
+
+test('passenger names: kept for the pilot and admins, hidden from other pilots, raise the passenger count, and go to LogTen', async () => {
+  const { app, store } = setup();
+  const admin = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, admin);
+  const sam = await makeUser(app, admin, 'sam@club.test', 'Sam Spare');
+  const plane = store.listPlanes()[0]!;
+  const body = { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '10:16', on: '10:47', takeoff: '10:23', land: '10:45', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
+  const r = await call(app, 'POST', '/api/flights', { ...body, passengers: 0, crew: [' Alex A ', '', 'Chris C'] }, pat.cookie);
+  assert.equal(r.res.status, 201, r.text);
+  assert.deepEqual(r.json.flight.crew, ['Alex A', '', 'Chris C']);
+  assert.equal(r.json.flight.passengers, 2, 'two named passengers');
+  const id = r.json.flight.id;
+  const seenBySam = (await call(app, 'GET', '/api/state', undefined, sam.cookie)).json.flights.find((f: any) => f.id === id);
+  assert.ok(seenBySam && !('crew' in seenBySam), 'another pilot does not see the names');
+  assert.deepEqual((await call(app, 'GET', '/api/state', undefined, pat.cookie)).json.flights.find((f: any) => f.id === id).crew, ['Alex A', '', 'Chris C']);
+  assert.deepEqual((await call(app, 'GET', '/api/state', undefined, admin)).json.flights.find((f: any) => f.id === id).crew, ['Alex A', '', 'Chris C']);
+  // A form that does not send the names keeps them.
+  assert.deepEqual((await call(app, 'PUT', `/api/flights/${id}`, { ...body, passengers: 2 }, pat.cookie)).json.flight.crew, ['Alex A', '', 'Chris C']);
+  const prep = await call(app, 'POST', '/api/logten/links', { ids: [id] }, pat.cookie);
+  const e = JSON.parse(decodeURIComponent(prep.json.links[0].url.split('package=')[1])).entities[0];
+  assert.equal(e.flight_selectedCrewPIC, 'Pat Pilot');
+  assert.equal(e.flight_selectedCrewCustom1, 'Alex A');
+  assert.ok(!('flight_selectedCrewCustom2' in e));
+  assert.equal(e.flight_selectedCrewCustom3, 'Chris C');
+  assert.equal(e.flight_paxCount, 2);
+});
+
+test('LogTen field mappings: administrators only, validated, saved, applied to what is sent, and reset', async () => {
+  const { app, store } = setup();
+  const admin = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, admin);
+  assert.equal((await call(app, 'GET', '/api/admin/logten/fields', undefined, pat.cookie)).res.status, 403);
+  assert.equal((await call(app, 'PUT', '/api/admin/logten/mapping', { reset: true }, pat.cookie)).res.status, 403);
+  const got = await call(app, 'GET', '/api/admin/logten/fields', undefined, admin);
+  assert.equal(got.json.custom, false);
+  assert.ok(got.json.fields.length > 50 && got.json.sources.length > 20);
+  assert.equal(got.json.mapping.flight_pic, 'total');
+  const bad = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: { ...got.json.mapping, flight_tachStart: 'offBlocks' } }, admin);
+  assert.equal(bad.res.status, 400);
+  const nodate = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: { ...got.json.mapping, flight_flightDate: '' } }, admin);
+  assert.equal(nodate.res.status, 400);
+  const plane = store.listPlanes()[0]!;
+  const f = await call(app, 'POST', '/api/flights', { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '11:16', on: '11:47', takeoff: '11:23', land: '11:45', tachoStart: 12981, tachoEnd: 12986, landings: 0, notes: 'circuits' }, pat.cookie);
+  const link = async () => decodeURIComponent((await call(app, 'POST', '/api/logten/links', { ids: [f.json.flight.id] }, pat.cookie)).json.links[0].url);
+  assert.ok((await link()).includes('Imported from Flight Log'));
+  const saved = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: { ...got.json.mapping, flight_remarks: 'route' } }, admin);
+  assert.equal(saved.res.status, 200);
+  const after = await link();
+  assert.ok(after.includes('EGLK \u2013 EGHO') || after.includes('EGLK – EGHO'), after);
+  assert.ok(!after.includes('Imported from Flight Log'), after);
+  assert.equal((await call(app, 'GET', '/api/admin/logten/fields', undefined, admin)).json.custom, true);
+  await call(app, 'PUT', '/api/admin/logten/mapping', { reset: true }, admin);
+  assert.ok((await link()).includes('Imported from Flight Log'));
+  const audit = await call(app, 'GET', '/api/admin/audit?category=settings', undefined, admin);
+  assert.ok(audit.json.entries.some((e: any) => e.action === 'settings.logten-mapping'));
+});
+
+test('saved passengers: remembered from flights, private to each pilot, and removable', async () => {
+  const { app, store } = setup();
+  const admin = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, admin);
+  const sam = await makeUser(app, admin, 'sam@club.test', 'Sam Spare');
+  const plane = store.listPlanes()[0]!;
+  const body = { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '10:16', on: '10:47', takeoff: '10:23', land: '10:45', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
+  assert.equal((await call(app, 'POST', '/api/flights', { ...body, passengers: 0, crew: ['Alex A', '', 'Chris C', 'Not A Passenger'] }, pat.cookie)).res.status, 201);
+  assert.deepEqual((await call(app, 'GET', '/api/passengers', undefined, pat.cookie)).json.passengers, ['Alex A', 'Chris C']);
+  assert.deepEqual((await call(app, 'GET', '/api/passengers', undefined, sam.cookie)).json.passengers, []);
+  const del = await call(app, 'DELETE', '/api/passengers', { name: 'alex a' }, pat.cookie);
+  assert.deepEqual(del.json.passengers, ['Chris C']);
+  // a removed name stays removed until it is entered again
+  assert.deepEqual((await call(app, 'GET', '/api/passengers', undefined, pat.cookie)).json.passengers, ['Chris C']);
+  assert.equal((await call(app, 'POST', '/api/flights', { ...body, passengers: 0, crew: ['Alex A'] }, pat.cookie)).res.status, 201);
+  assert.deepEqual((await call(app, 'GET', '/api/passengers', undefined, pat.cookie)).json.passengers, ['Alex A', 'Chris C']);
 });

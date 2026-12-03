@@ -5,7 +5,7 @@ import {
 
 const TABS = [
   ['users', 'Users'], ['aircraft', 'Aircraft'], ['email', 'Email'],
-  ['data', 'Import / export'], ['backup', 'Backup'], ['general', 'General'],
+  ['logten', 'LogTen'], ['data', 'Import / export'], ['backup', 'Backup'], ['general', 'General'],
 ];
 
 export async function render(view, parts) {
@@ -19,9 +19,12 @@ export async function render(view, parts) {
       return a;
     })),
     body));
+  view.querySelector('.subtabs [aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); // the chosen tab is in view on a phone
   await sections[tab](body);
 }
 
+/** Gives the table inside `el` a class, so the phone layout can lay its rows out as cards. */
+const tag = (cls, el) => { el.querySelector('table')?.classList.add(cls); return el; };
 const saveBtn = (label, onClick) => h('button', { class: 'btn primary', type: 'button', onclick: onClick }, label);
 const empty = (cols, text) => h('tr', 'empty-row', h('td', { colspan: cols }, text));
 const row = (...cells) => h('tr', null, cells.map((c) => (c?.nodeType ? c : h('td', null, c))));
@@ -75,7 +78,7 @@ async function users(box) {
   const pending = list.filter((u) => u.status === 'invited').length;
   box.append(h('section', 'panel',
     h('div', 'bar', h('h2', { class: 'grow' }, 'Users'), saveBtn('Add user', () => userDialog(null))),
-    table(['Name', 'Email', 'Contact', 'Licence no.', 'Role', 'Status', 'Last sign-in', ''], list.map((u) => {
+    tag('userTable', table(['Name', 'Email', 'Contact', 'Licence no.', 'Role', 'Status', 'Last sign-in', ''], list.map((u) => {
       const [label, kind] = STATUS[u.status] ?? [u.status, 'muted'];
       const note = u.status === 'invited' ? (u.invitedAt ? 'Invited ' + fmtDateTime(u.invitedAt.slice(0, 16)).slice(0, 10) : 'Not invited yet')
         : u.status === 'active' && u.registeredAt ? 'Since ' + fmtDateTime(u.registeredAt.slice(0, 16)).slice(0, 10) : '';
@@ -91,7 +94,7 @@ async function users(box) {
             : btn('Revoke access', () => confirmDialog('Revoke access for ' + u.name + '?', 'They are signed out everywhere at once and cannot sign in until you restore their access. Their flights and bookings stay.', 'Revoke access', async () => { await api('/api/admin/users/' + u.id, 'PUT', { status: 'disabled' }); await done('Access revoked.'); }), 'danger'),
           u.status === 'disabled' && !u.inUse && u.id !== S.me.id ? btn('Delete', () => confirmDialog('Delete ' + u.name + '?', 'This cannot be undone.', 'Delete', async () => { await api('/api/admin/users/' + u.id, 'DELETE'); await done('User deleted.'); }), 'danger') : null,
           u.status === 'invited' ? h('button', { class: 'btn small primary', type: 'button', onclick: (e) => sendInvite(u, e) }, u.invitedAt ? 'Resend invite' : 'Send invite') : null));
-    }), 'No users.'),
+    }), 'No users.')),
     h('p', { class: 'note' }, (pending ? `${pending} waiting to register. ` : '') + 'Only an administrator can add people. Press Send invite and they get an email with a link to give their name, contact number and pilot licence number, and to choose a password. Pending turns to Registered once they finish. Revoke access at any time; history keeps their name. Pilots see flights and tacho readings but never costs.')));
 }
 
@@ -101,6 +104,7 @@ let selectedPlane = '';
 /** What is recorded about each aircraft: key, label, kind, width, hint. */
 const DETAILS = [
   ['manufacturer', 'Manufacturer / model', 'text', 2, 'e.g. Piper PA-28-161 Warrior II'],
+  ['typeCode', 'ICAO type code (for LogTen)', 'text', 2, 'e.g. P28A, C172, PA38'],
   ['serial', 'Serial number (c/n)', 'text', 2, ''],
   ['year', 'Year built', 'number', 1, ''],
   ['seats', 'Seats', 'number', 1, ''],
@@ -470,4 +474,64 @@ async function general(box) {
     }))));
 }
 
-const sections = { users, aircraft, email, data, backup, general };
+/** Which of our data goes into which LogTen field. LogTen cannot be asked for its fields, so the list is built in. */
+async function logten(box) {
+  const note = h('p', 'note', 'LogTen Pro X has no way for an app to ask it which fields it has, so the app carries the field list from LogTen\'s published API reference (a curated set of the Flight fields). Load it, then choose for each LogTen field which of this app\'s data goes into it. Leave a field on "Not sent" to leave it alone. This applies to every pilot, the next time they send a flight; flights already sent will show as changed.');
+  const area = h('div', 'logten-map');
+  const status = h('p', 'note');
+  const load = h('button', { class: 'btn primary', type: 'button' }, 'Load LogTen fields');
+  box.append(h('section', 'panel', h('div', 'bar', h('h2', { class: 'grow' }, 'LogTen field mappings'), load), note, status, area));
+  let data = null;
+  const choices = {};
+
+  const draw = () => {
+    area.replaceChildren();
+    const cats = [...new Set(data.fields.map((f) => f.category))];
+    const compat = (t, k) => t === k || t === 'text' || (t === 'number' && k === 'int');
+    for (const cat of cats) {
+      const rows = data.fields.filter((f) => f.category === cat).map((f) => {
+        const sel = h('select', { class: 'compact', 'aria-label': `${cat}: ${f.label}` },
+          h('option', { value: '' }, 'Not sent'),
+          [...new Set(data.sources.filter((s) => compat(f.type, s.kind)).map((s) => s.category))].map((sc) =>
+            h('optgroup', { label: sc }, data.sources.filter((s) => s.category === sc && compat(f.type, s.kind)).map((s) => h('option', { value: s.id }, s.label)))));
+        sel.value = choices[f.key] ?? '';
+        sel.addEventListener('change', () => { choices[f.key] = sel.value; row.classList.toggle('mapped', !!sel.value); });
+        const row = h('div', 'map-row' + (sel.value ? ' mapped' : ''),
+          h('div', 'map-name', h('b', null, f.label), h('span', 'mono s', f.key),
+            h('span', 's', ({ date: 'Date', datetime: 'Date and time', duration: 'Time (h:mm)', number: 'Number', int: 'Whole number', text: 'Text' })[f.type])),
+          sel);
+        return row;
+      });
+      area.append(h('details', { class: 'map-cat', open: cat === 'Flight' || cat === 'Times (clock)' },
+        h('summary', null, cat, h('span', 's', ` ${data.fields.filter((f) => f.category === cat && choices[f.key]).length} of ${data.fields.filter((f) => f.category === cat).length} sent`)),
+        h('div', 'map-rows', h('div', 'map-head', h('span', null, 'LogTen field'), h('span', null, 'Our data')), rows)));
+    }
+    area.append(h('div', 'row',
+      saveBtn('Save mappings', async () => {
+        try {
+          const r = await api('/api/admin/logten/mapping', 'PUT', { mapping: choices });
+          data.custom = true; status.textContent = `Saved. ${r.fields} fields will be sent.`; toast('LogTen mappings saved.');
+        } catch (e) { toast(e.message, true); }
+      }),
+      h('button', { class: 'btn', type: 'button', onclick: () => {
+        for (const f of data.fields) choices[f.key] = data.defaults[f.key] ?? '';
+        draw(); status.textContent = 'Defaults filled in. Press Save mappings to keep them.';
+      } }, 'Fill in the defaults'),
+      data.custom && h('button', { class: 'btn danger', type: 'button', onclick: () => confirmDialog('Reset the mappings?', 'The app goes back to sending what it always has.', 'Reset', async () => {
+        const r = await api('/api/admin/logten/mapping', 'PUT', { reset: true });
+        data.custom = false; for (const f of data.fields) choices[f.key] = r.mapping[f.key] ?? ''; draw(); status.textContent = 'Reset to the defaults.';
+      }) }, 'Reset to defaults')));
+  };
+  load.addEventListener('click', async () => {
+    load.disabled = true;
+    try {
+      data = await api('/api/admin/logten/fields');
+      for (const f of data.fields) choices[f.key] = data.mapping[f.key] ?? '';
+      status.textContent = `${data.fields.length} LogTen fields in ${new Set(data.fields.map((f) => f.category)).size} groups. ` + (data.custom ? 'Using your saved mapping.' : 'Showing the default mapping.');
+      load.textContent = 'Reload LogTen fields';
+      draw();
+    } catch (e) { toast(e.message, true); } finally { load.disabled = false; }
+  });
+}
+
+const sections = { users, aircraft, email, logten, data, backup, general };
