@@ -9,7 +9,7 @@ const flight = (o: Partial<Flight> = {}): Flight => ({
 });
 
 test('a flight maps to LogTen fields: Out/Off/On/In, times, counts, aircraft and remarks', () => {
-  const e = logtenEntity(flight({ passengers: 1 }), { registration: 'G-ABCD', typeCode: 'P28A' });
+  const e = logtenEntity(flight({ passengers: 1 }), { registration: 'G-ABCD', typeCode: 'P28A', aircraftClass: 'Single-Engine Land', aircraftMake: 'PIPER AIRCRAFT CORP. (USA)', aircraftModel: 'PA-28RT Arrow 4' });
   assert.equal(e.entity_name, 'Flight');
   assert.equal(e.flight_key, 'flightlog:abc');
   assert.equal(e.flight_flightDate, '2026-06-07');
@@ -19,6 +19,8 @@ test('a flight maps to LogTen fields: Out/Off/On/In, times, counts, aircraft and
   assert.equal(e.flight_landingTime, '2026-06-07 10:45'); // On = landing
   assert.equal(e.flight_actualArrivalTime, '2026-06-07 10:47'); // In = on blocks
   assert.equal(e.flight_totalTime, '0:31'); assert.equal(e.flight_pic, '0:31'); assert.equal(e.flight_duration, '0:22');
+  assert.equal(e.flight_selectedAircraftClass, 'Single-Engine Land');
+  assert.equal(e.flight_selectedMake, 'PIPER AIRCRAFT CORP. (USA)'); assert.equal(e.flight_selectedModel, 'PA-28RT Arrow 4');
   assert.equal(e.flight_tachStart, 1298.1); assert.equal(e.flight_tachStop, 1298.6);
   assert.equal(e.flight_selectedAircraftID, 'G-ABCD'); assert.equal(e.flight_selectedAircraftType, 'P28A');
   assert.equal(e.flight_paxCount, 1);

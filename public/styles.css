@@ -541,3 +541,27 @@ legend .sunInfo{display:inline-flex;gap:14px;margin-left:14px;font-size:12px;fon
 .preview .pv{display:flex;flex-direction:column;gap:2px;min-width:0}
 .preview .pv span{font-family:var(--sans,inherit);font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
 .preview .pv b{font-size:16px}
+.map-add{margin-top:10px}
+.map-addrow{display:grid;grid-template-columns:1.3fr 1.3fr 1fr auto;gap:8px;align-items:center}
+.map-addrow input,.map-addrow select{min-width:0;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font:inherit}
+
+.map-own{display:flex;gap:6px;margin-top:4px}
+
+/* Send to LogTen: two numbered steps */
+.lt-lead{font-weight:600;margin:0 0 12px}
+.lt-step{display:flex;gap:14px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:var(--tint)}
+.lt-num{flex:0 0 28px;height:28px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:inline-flex;align-items:center;justify-content:center;font-weight:600;font-size:14px}
+.lt-body{flex:1;min-width:0}
+.lt-body p{margin:2px 0 10px;color:var(--muted);font-size:14px}
+.lt-actions{display:flex;flex-wrap:wrap;gap:8px}
+.lt-actions .btn{text-decoration:none;text-align:center}
+.lt-debug{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 10px}
+.lt-debug summary{cursor:pointer;font-weight:600}
+.lt-dflight{margin-top:10px;overflow-x:auto}
+.lt-dtable{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.lt-dtable th{text-align:left;color:var(--muted);font-weight:500;padding:4px 8px;border-bottom:1px solid var(--line)}
+.lt-dtable td{padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.lt-dtable td span{display:block}
+.lt-dtable code{display:block;font-size:11px;color:var(--muted);word-break:break-all}
+.lt-dtable .mono{word-break:break-word}
+.lt-dtable tr.lt-empty td{color:var(--owe)}

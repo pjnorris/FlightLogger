@@ -1111,8 +1111,20 @@ test('LogTen field mappings: administrators only, validated, saved, applied to w
   assert.ok(after.includes('EGLK \u2013 EGHO') || after.includes('EGLK – EGHO'), after);
   assert.ok(!after.includes('Imported from Flight Log'), after);
   assert.equal((await call(app, 'GET', '/api/admin/logten/fields', undefined, admin)).json.custom, true);
+  // the administrator's own LogTen fields: validated, listed, and sent
+  const dup = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: got.json.mapping, ownFields: [{ key: 'flight_remarks', label: 'x' }] }, admin);
+  assert.equal(dup.res.status, 400);
+  const odd = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: got.json.mapping, ownFields: [{ key: 'notAField', label: 'x' }] }, admin);
+  assert.equal(odd.res.status, 400);
+  const own = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: { ...got.json.mapping, flight_clubNumber: 'registration' }, ownFields: [{ key: 'flight_clubNumber', label: 'Club number', type: 'text' }] }, admin);
+  assert.equal(own.res.status, 200, own.text);
+  assert.ok((await link()).includes('"flight_clubNumber":"G-'));
+  const listed = (await call(app, 'GET', '/api/admin/logten/fields', undefined, admin)).json;
+  assert.equal(listed.fields.find((x: any) => x.key === 'flight_clubNumber').category, 'My own fields');
+  assert.equal(listed.mapping.flight_clubNumber, 'registration');
   await call(app, 'PUT', '/api/admin/logten/mapping', { reset: true }, admin);
   assert.ok((await link()).includes('Imported from Flight Log'));
+  assert.ok(!(await call(app, 'GET', '/api/admin/logten/fields', undefined, admin)).json.fields.some((x: any) => x.key === 'flight_clubNumber'));
   const audit = await call(app, 'GET', '/api/admin/audit?category=settings', undefined, admin);
   assert.ok(audit.json.entries.some((e: any) => e.action === 'settings.logten-mapping'));
 });

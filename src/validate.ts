@@ -95,7 +95,7 @@ export function parseLicence(v: unknown): string {
 /** Details recorded about an aircraft: key, label-free validation kind. */
 export const PLANE_DETAILS: Record<string, 'text' | 'date' | 'number'> = {
   manufacturer: 'text', serial: 'text', year: 'number', engine: 'text', propeller: 'text', seats: 'number',
-  typeCode: 'text', fuel: 'text', fuelLitres: 'number', mtowKg: 'number', emptyKg: 'number', cruiseKt: 'number',
+  typeCode: 'text', aircraftClass: 'text', aircraftMake: 'text', aircraftModel: 'text', engineType: 'text', fuel: 'text', fuelLitres: 'number', mtowKg: 'number', emptyKg: 'number', cruiseKt: 'number',
   insuranceExpiry: 'date', arcExpiry: 'date', notes: 'text',
 };
 

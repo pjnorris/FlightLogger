@@ -9,6 +9,14 @@ export const RELEASE_NOTES = [
   {
     date: '2026-12-03',
     new: [
+      'Settings, LogTen shows the field list straight away, with no need to press Load.',
+      'LogTen mappings gain Pilot flying (flight_pilotFlyingCapacity) and Landing capacity (flight_landingCapacity), plus fixed values 1 and 0 to put in them. Pilot flying is sent as 1 by default.',
+      'Send to LogTen has a "Show what is being sent" panel listing every LogTen field and value in the flight, where each came from, and any mapped field left out because there was no data. Passengers go to LogTen\'s Custom crew 1 to 3 fields: LogTen\'s API has no passenger-name fields (only a passenger count), so flight_selectedPax1 to 3 are not offered.',
+      'Aircraft also record a make (e.g. PIPER AIRCRAFT CORP. (USA)), a model (e.g. PA-28RT Arrow 4) and an engine type (e.g. Reciprocating) in Settings, Aircraft. All are available in the LogTen mappings; make and model go to LogTen by default.',
+      'Aircraft have a class (for example Single-Engine Land), chosen in Settings, Aircraft. It is sent to LogTen as the flight\'s aircraft class, and can be picked in the LogTen mappings.',
+      'Send to LogTen is laid out as two numbered steps: 1 Open LogTen, 2 Confirm here once you have approved the flights.',
+      'Settings, LogTen: add your own LogTen fields (for example custom fields you set up in LogTen) under "My own fields". The landings at the home airfield (the landing-fee count) can now be chosen as data to send. Each can be edited (name, field name, kind) or removed. Enter the exact field name, such as flight_customNote1, its kind, and choose what to send into it.',
+      'CSV import now takes the times in the file as UTC, as they are stored. It used to convert files without a Times column from UK local time.',
       'The flight summary in the editor is a tidy grid: PIC (the block time), Day (PIC minus night), Night, Airborne and Tacho.',
       'Each passenger box has a × at its right end to clear the name (and the passenger count follows).',
       'Passengers are remembered: names you enter on a flight are saved, and tapping a passenger box suggests them (typing narrows the list). Each suggestion has a × to remove the name from your saved list. Your earlier flights fill the list the first time.',

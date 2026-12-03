@@ -13,7 +13,7 @@ const META = { application: 'Flight Log', version: '1.0', dateFormat: 'yyyy-MM-d
 /** Flights per link. Each link is one approval in LogTen, and very long links are best avoided. */
 export const FLIGHTS_PER_LINK = 5;
 
-export interface LogtenPlane { registration: string; typeCode?: string }
+export interface LogtenPlane { registration: string; typeCode?: string; aircraftClass?: string; aircraftMake?: string; aircraftModel?: string; engineType?: string }
 
 /**
  * One flight as a LogTen entity, built from the field mapping (which of our data goes in which LogTen field; the default is

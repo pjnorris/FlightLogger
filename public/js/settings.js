@@ -105,6 +105,10 @@ let selectedPlane = '';
 const DETAILS = [
   ['manufacturer', 'Manufacturer / model', 'text', 2, 'e.g. Piper PA-28-161 Warrior II'],
   ['typeCode', 'ICAO type code (for LogTen)', 'text', 2, 'e.g. P28A, C172, PA38'],
+  ['aircraftMake', 'Aircraft make (for LogTen)', 'text', 2, 'e.g. PIPER AIRCRAFT CORP. (USA)'],
+  ['aircraftModel', 'Aircraft model (for LogTen)', 'text', 2, 'e.g. PA-28RT Arrow 4, Turbo Arrow 4'],
+  ['aircraftClass', 'Aircraft class (for LogTen)', 'select', 2, ''],
+  ['engineType', 'Engine type (for LogTen)', 'select', 2, ''],
   ['serial', 'Serial number (c/n)', 'text', 2, ''],
   ['year', 'Year built', 'number', 1, ''],
   ['seats', 'Seats', 'number', 1, ''],
@@ -119,6 +123,10 @@ const DETAILS = [
   ['arcExpiry', 'Airworthiness review (ARC) expires', 'date', 2, ''],
   ['notes', 'Notes', 'text', 4, 'Anything else worth knowing'],
 ];
+/** Aircraft classes, as LogTen names them. A class recorded earlier that is not listed is kept. */
+const CLASSES = ['Single-Engine Land', 'Multi-Engine Land', 'Single-Engine Sea', 'Multi-Engine Sea', 'Helicopter', 'Gyroplane', 'Powered Lift', 'Glider', 'Airship', 'Balloon'];
+const ENGINE_TYPES = ['Reciprocating', 'Turbo-prop', 'Turbo-jet', 'Turbo-fan', 'Turbo-shaft', 'Electric', 'Rotary'];
+const SELECTS = { aircraftClass: CLASSES, engineType: ENGINE_TYPES };
 const dmy = (iso) => (iso ? iso.split('-').reverse().join('/') : '–');
 const hrs = (t10) => (t10 / 10).toFixed(1);
 
@@ -134,7 +142,11 @@ function planeDialog(p) {
     { key: 'isDefault', label: 'Default aircraft (everyone sees it first)', type: 'checkbox', value: p?.isDefault ?? false, span: 4, hint: 'Only one aircraft can be the default. Ticking this clears it on the others.' },
     { key: 'interval', label: 'Service every (tacho hours)', type: 'number', step: '0.1', min: '1', value: hrs(p?.serviceIntervalT10 ?? 500), span: 2 },
   ]);
-  const det = form(DETAILS.map(([key, label, type, span, placeholder]) => ({ key, label, type, span, placeholder, value: d[key] ?? '', ...(type === 'number' ? { step: 'any', min: '0' } : {}) })));
+  const det = form(DETAILS.map(([key, label, type, span, placeholder]) => ({
+    key, label, type, span, placeholder, value: d[key] ?? '',
+    ...(type === 'number' ? { step: 'any', min: '0' } : {}),
+    ...(type === 'select' ? { options: [['', 'Not set'], ...(d[key] && !SELECTS[key].includes(d[key]) ? [[d[key], d[key]]] : []), ...SELECTS[key].map((c) => [c, c])] } : {}),
+  })));
   const hint = h('p', { class: 'note' }, 'Rates apply to flights logged from now on. Each flight keeps the rates it was logged with.');
   modal({
     title: p ? 'Edit ' + p.registration : 'Add aircraft', wide: true,
@@ -476,17 +488,46 @@ async function general(box) {
 
 /** Which of our data goes into which LogTen field. LogTen cannot be asked for its fields, so the list is built in. */
 async function logten(box) {
-  const note = h('p', 'note', 'LogTen Pro X has no way for an app to ask it which fields it has, so the app carries the field list from LogTen\'s published API reference (a curated set of the Flight fields). Load it, then choose for each LogTen field which of this app\'s data goes into it. Leave a field on "Not sent" to leave it alone. This applies to every pilot, the next time they send a flight; flights already sent will show as changed.');
+  const note = h('p', 'note', 'LogTen Pro X has no way for an app to ask it which fields it has, so the app carries the field list from LogTen\'s published API reference (a curated set of the Flight fields). Choose for each LogTen field which of this app\'s data goes into it. Leave a field on "Not sent" to leave it alone. This applies to every pilot, the next time they send a flight; flights already sent will show as changed.');
   const area = h('div', 'logten-map');
   const status = h('p', 'note');
-  const load = h('button', { class: 'btn primary', type: 'button' }, 'Load LogTen fields');
+  const load = h('button', { class: 'btn primary', type: 'button' }, 'Reload LogTen fields');
   box.append(h('section', 'panel', h('div', 'bar', h('h2', { class: 'grow' }, 'LogTen field mappings'), load), note, status, area));
   let data = null;
   const choices = {};
 
+  const KINDS = [['text', 'Text'], ['number', 'Number'], ['int', 'Whole number'], ['duration', 'Time (h:mm)'], ['date', 'Date'], ['datetime', 'Date and time']];
+  const okCompat = (t, k) => t === k || t === 'text' || (t === 'number' && k === 'int');
+  /** Change the name, field name or kind of one of the administrator's own fields. */
+  const editOwn = (f) => {
+    const key = h('input', { type: 'text', value: f.key, 'aria-label': 'LogTen field name', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    const name = h('input', { type: 'text', value: f.label, 'aria-label': 'Name to show here', autocomplete: 'off', maxlength: '60' });
+    const type = h('select', { 'aria-label': 'Kind of data' }, KINDS.map(([v, l]) => h('option', { value: v }, l)));
+    type.value = f.type;
+    modal({
+      title: 'Edit ' + f.label,
+      body: h('div', 'stack',
+        h('div', 'field', h('label', null, 'LogTen field name'), key, h('span', 'hint', 'Exactly as LogTen names it, such as flight_customNote1.')),
+        h('div', 'field', h('label', null, 'Name'), name),
+        h('div', 'field', h('label', null, 'Kind of data'), type)),
+      actions: [cancelAction, { label: 'Done', kind: 'primary', onClick: (m) => {
+        const k = key.value.trim();
+        if (!/^flight_[A-Za-z0-9_]{1,60}$/.test(k)) { m.error('The field name should look like flight_customNote1.'); return false; }
+        if (k !== f.key && data.fields.some((x) => x.key === k)) { m.error(k + ' is already in the list.'); return false; }
+        const picked = choices[f.key] ?? '';
+        const src = data.sources.find((x) => x.id === picked);
+        if (k !== f.key) delete choices[f.key];
+        choices[k] = src && okCompat(type.value, src.kind) ? picked : ''; // a choice that no longer fits the kind is cleared
+        Object.assign(f, { key: k, label: name.value.trim() || k.slice(7), type: type.value });
+        draw();
+      } }],
+    });
+  };
+
   const draw = () => {
     area.replaceChildren();
-    const cats = [...new Set(data.fields.map((f) => f.category))];
+    const OWN = 'My own fields';
+    const cats = [...new Set(data.fields.map((f) => f.category).filter((c) => c !== OWN)), OWN];
     const compat = (t, k) => t === k || t === 'text' || (t === 'number' && k === 'int');
     for (const cat of cats) {
       const rows = data.fields.filter((f) => f.category === cat).map((f) => {
@@ -498,18 +539,35 @@ async function logten(box) {
         sel.addEventListener('change', () => { choices[f.key] = sel.value; row.classList.toggle('mapped', !!sel.value); });
         const row = h('div', 'map-row' + (sel.value ? ' mapped' : ''),
           h('div', 'map-name', h('b', null, f.label), h('span', 'mono s', f.key),
-            h('span', 's', ({ date: 'Date', datetime: 'Date and time', duration: 'Time (h:mm)', number: 'Number', int: 'Whole number', text: 'Text' })[f.type])),
+            h('span', 's', ({ date: 'Date', datetime: 'Date and time', duration: 'Time (h:mm)', number: 'Number', int: 'Whole number', text: 'Text' })[f.type]),
+            cat === OWN && h('div', 'map-own',
+              h('button', { class: 'btn small', type: 'button', 'aria-label': 'Edit ' + f.label, onclick: () => editOwn(f) }, 'Edit'),
+              h('button', { class: 'btn small', type: 'button', 'aria-label': 'Remove ' + f.label, onclick: () => { data.fields = data.fields.filter((x) => x !== f); delete choices[f.key]; draw(); } }, 'Remove'))),
           sel);
         return row;
       });
-      area.append(h('details', { class: 'map-cat', open: cat === 'Flight' || cat === 'Times (clock)' },
+      const adder = cat === OWN && (() => {
+        const key = h('input', { type: 'text', placeholder: 'flight_customNote1', 'aria-label': 'LogTen field name', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+        const name = h('input', { type: 'text', placeholder: 'Name, e.g. Club number', 'aria-label': 'Name to show here', autocomplete: 'off', maxlength: '60' });
+        const type = h('select', { 'aria-label': 'Kind of data' }, KINDS.map(([v, l]) => h('option', { value: v }, l)));
+        return h('div', 'map-add',
+          h('p', 'note', 'Add a field of your own, such as a custom field you have set up in LogTen. Use its exact field name: custom fields are named like flight_customNote1, flight_customTime1 or flight_selectedCrewCustom1 (the list above already has the standard ones), and your own renamed ones keep that name. Choose the kind of data it holds, then pick what to send into it.'),
+          h('div', 'map-addrow', key, name, type, h('button', { class: 'btn', type: 'button', onclick: () => {
+            const k = key.value.trim();
+            if (!/^flight_[A-Za-z0-9_]{1,60}$/.test(k)) { toast('The field name should look like flight_customNote1.', true); return; }
+            if (data.fields.some((x) => x.key === k)) { toast(k + ' is already in the list.', true); return; }
+            data.fields.push({ key: k, label: name.value.trim() || k.slice(7), category: OWN, type: type.value });
+            choices[k] = ''; draw();
+          } }, 'Add field')));
+      })();
+      area.append(h('details', { class: 'map-cat', open: cat === 'Flight' || cat === 'Times (clock)' || cat === OWN },
         h('summary', null, cat, h('span', 's', ` ${data.fields.filter((f) => f.category === cat && choices[f.key]).length} of ${data.fields.filter((f) => f.category === cat).length} sent`)),
-        h('div', 'map-rows', h('div', 'map-head', h('span', null, 'LogTen field'), h('span', null, 'Our data')), rows)));
+        h('div', 'map-rows', h('div', 'map-head', h('span', null, 'LogTen field'), h('span', null, 'Our data')), rows), adder));
     }
     area.append(h('div', 'row',
       saveBtn('Save mappings', async () => {
         try {
-          const r = await api('/api/admin/logten/mapping', 'PUT', { mapping: choices });
+          const r = await api('/api/admin/logten/mapping', 'PUT', { mapping: choices, ownFields: data.fields.filter((f) => f.category === 'My own fields').map(({ key, label, type }) => ({ key, label, type })) });
           data.custom = true; status.textContent = `Saved. ${r.fields} fields will be sent.`; toast('LogTen mappings saved.');
         } catch (e) { toast(e.message, true); }
       }),
@@ -519,7 +577,7 @@ async function logten(box) {
       } }, 'Fill in the defaults'),
       data.custom && h('button', { class: 'btn danger', type: 'button', onclick: () => confirmDialog('Reset the mappings?', 'The app goes back to sending what it always has.', 'Reset', async () => {
         const r = await api('/api/admin/logten/mapping', 'PUT', { reset: true });
-        data.custom = false; for (const f of data.fields) choices[f.key] = r.mapping[f.key] ?? ''; draw(); status.textContent = 'Reset to the defaults.';
+        data.custom = false; data.fields = data.fields.filter((f) => f.category !== 'My own fields'); for (const f of data.fields) choices[f.key] = r.mapping[f.key] ?? ''; draw(); status.textContent = 'Reset to the defaults.';
       }) }, 'Reset to defaults')));
   };
   load.addEventListener('click', async () => {
@@ -532,6 +590,7 @@ async function logten(box) {
       draw();
     } catch (e) { toast(e.message, true); } finally { load.disabled = false; }
   });
+  load.click();
 }
 
 const sections = { users, aircraft, email, logten, data, backup, general };

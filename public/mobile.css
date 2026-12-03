@@ -336,3 +336,5 @@ td .row-actions{flex-wrap:nowrap;justify-content:flex-start}
 .userTable td:nth-child(1)::before,.userTable td:nth-child(2)::before,.userTable td:nth-child(6)::before{display:none}
 .userTable td:nth-child(8) .row-actions{flex-wrap:wrap;gap:8px}
 .userTable td:nth-child(8) .btn{flex:1 1 calc(50% - 8px);min-height:44px}
+.map-addrow{grid-template-columns:1fr 1fr}
+.map-addrow .btn{grid-column:1 / -1}

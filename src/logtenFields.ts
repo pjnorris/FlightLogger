@@ -41,6 +41,7 @@ export const LOGTEN_FIELDS: LogtenField[] = [
     ['flight_selectedCrewCommander', 'Commander'], ['flight_selectedCrewObserver', 'Observer'], ...custom('flight_selectedCrewCustom', 'Custom crew', 10),
   ]),
   ...F('Crew and passengers', 'int', [['flight_paxCount', 'Passenger count']]),
+  ...F('Pilot function time', 'int', [['flight_pilotFlyingCapacity', 'Pilot flying (1 yes, 0 no)'], ['flight_landingCapacity', 'Landing capacity (LogTen sets 1 on every flight)']]),
   ...F('Aircraft', 'text', [
     ['flight_selectedAircraftID', 'Aircraft registration'], ['flight_selectedAircraftType', 'Aircraft type (ICAO code)'], ['flight_selectedAircraftClass', 'Aircraft class'],
     ['flight_selectedMake', 'Make'], ['flight_selectedModel', 'Model'],
@@ -70,6 +71,9 @@ export const SOURCES: Source[] = [
   { id: 'dayLandings', label: 'Day landings', category: 'Take-offs and landings', kind: 'int' },
   { id: 'nightTakeoffs', label: 'Night take-offs', category: 'Take-offs and landings', kind: 'int' },
   { id: 'nightLandings', label: 'Night landings', category: 'Take-offs and landings', kind: 'int' },
+  { id: 'homeLandings', label: 'Landings at the home airfield (the landing-fee count, e.g. EGLK)', category: 'Take-offs and landings', kind: 'int' },
+  { id: 'yes', label: 'Fixed value 1 (yes)', category: 'Fixed values', kind: 'int' },
+  { id: 'no', label: 'Fixed value 0 (no)', category: 'Fixed values', kind: 'int' },
   { id: 'picName', label: 'PIC name (Person 1)', category: 'People', kind: 'text' },
   { id: 'pax1', label: 'Passenger 1 name', category: 'People', kind: 'text' },
   { id: 'pax2', label: 'Passenger 2 name', category: 'People', kind: 'text' },
@@ -77,6 +81,10 @@ export const SOURCES: Source[] = [
   { id: 'passengers', label: 'Number of passengers', category: 'People', kind: 'int' },
   { id: 'registration', label: 'Aircraft registration', category: 'Aircraft', kind: 'text' },
   { id: 'typeCode', label: 'Aircraft ICAO type code', category: 'Aircraft', kind: 'text' },
+  { id: 'aircraftMake', label: 'Aircraft make (e.g. PIPER AIRCRAFT CORP. (USA))', category: 'Aircraft', kind: 'text' },
+  { id: 'aircraftModel', label: 'Aircraft model (e.g. PA-28RT Arrow 4)', category: 'Aircraft', kind: 'text' },
+  { id: 'engineType', label: 'Engine type (e.g. Reciprocating)', category: 'Aircraft', kind: 'text' },
+  { id: 'aircraftClass', label: 'Aircraft class (e.g. Single-Engine Land)', category: 'Aircraft', kind: 'text' },
 ];
 
 /** What the app has always sent. Used until an administrator saves a mapping. */
@@ -86,19 +94,38 @@ export const DEFAULT_MAPPING: Record<string, string> = {
   flight_actualDepartureTime: 'offBlocks', flight_takeoffTime: 'takeoff', flight_landingTime: 'landing', flight_actualArrivalTime: 'onBlocks',
   flight_totalTime: 'total', flight_pic: 'total', flight_duration: 'airborne', flight_night: 'night',
   flight_tachStart: 'tachoStart', flight_tachStop: 'tachoEnd',
-  flight_selectedAircraftID: 'registration', flight_selectedAircraftType: 'typeCode',
+  flight_selectedAircraftID: 'registration', flight_selectedAircraftType: 'typeCode', flight_selectedAircraftClass: 'aircraftClass', flight_selectedMake: 'aircraftMake', flight_selectedModel: 'aircraftModel',
   flight_paxCount: 'passengers', flight_selectedCrewPIC: 'picName',
+  flight_pilotFlyingCapacity: 'yes',
   flight_selectedCrewCustom1: 'pax1', flight_selectedCrewCustom2: 'pax2', flight_selectedCrewCustom3: 'pax3',
 };
 
 /** Whether data of kind `s` can go in a field of type `t`. */
 export const compatible = (t: Kind, s: Kind) => t === s || t === 'text' || (t === 'number' && s === 'int');
 
+export const OWN_CATEGORY = 'My own fields';
+const OWN_TYPES: Kind[] = ['text', 'number', 'int', 'duration', 'date', 'datetime'];
+/** Fields the administrator added by hand (their own LogTen custom fields, or any the built-in list lacks). Checked and cleaned. */
+export function cleanOwnFields(raw: unknown): LogtenField[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) throw new Error('The extra fields are not valid.');
+  if (raw.length > 50) throw new Error('At most 50 extra fields.');
+  const seen = new Set(LOGTEN_FIELDS.map((f) => f.key));
+  return raw.map((r: any) => {
+    const key = String(r?.key ?? '').trim();
+    if (!/^flight_[A-Za-z0-9_]{1,60}$/.test(key)) throw new Error(`"${key.slice(0, 40)}" is not a LogTen field name. It looks like flight_customNote1.`);
+    if (seen.has(key)) throw new Error(`${key} is already listed.`);
+    seen.add(key);
+    const type = OWN_TYPES.includes(r?.type) ? (r.type as Kind) : 'text';
+    return { key, label: String(r?.label ?? '').trim().slice(0, 60) || key.slice(7), category: OWN_CATEGORY, type };
+  });
+}
+
 /** Checks an administrator's mapping: known fields, known sources of a fitting kind. Returns the clean mapping (field -> source id or ''). */
-export function cleanMapping(raw: unknown): Record<string, string> {
+export function cleanMapping(raw: unknown, extra: LogtenField[] = []): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('The mapping is not valid.');
   const out: Record<string, string> = {};
-  for (const fld of LOGTEN_FIELDS) {
+  for (const fld of [...LOGTEN_FIELDS, ...extra]) {
     const v = (raw as Record<string, unknown>)[fld.key];
     if (v == null || v === '') { out[fld.key] = ''; continue; }
     const s = SOURCES.find((x) => x.id === v);
@@ -114,7 +141,7 @@ const hm = (min: number) => `${Math.floor(min / 60)}:${String(min % 60).padStart
 export const LOGTEN_REMARKS = 'Imported from Flight Log';
 
 /** The value of each kind of our data for one flight. Missing data is left out (null). */
-export function sourceValues(f: Flight, plane: { registration: string; typeCode?: string } | null, pilot: string, pos: AirfieldPositions | null): Record<string, string | number | null> {
+export function sourceValues(f: Flight, plane: { registration: string; typeCode?: string; aircraftClass?: string; aircraftMake?: string; aircraftModel?: string; engineType?: string } | null, pilot: string, pos: AirfieldPositions | null): Record<string, string | number | null> {
   // Times are UTC. A time earlier than the one before it means the flight ran past midnight.
   let day = 0, prev = -1;
   const at = (t: string): string | null => {
@@ -129,12 +156,15 @@ export function sourceValues(f: Flight, plane: { registration: string; typeCode?
   const d = (m: number | null) => (m == null ? null : hm(m));
   const crew = f.crew ?? [];
   return {
+    yes: 1, no: 0,
     date: f.date, from: f.from, to: f.to, route: f.from && f.to ? `${f.from} – ${f.to}` : null, notes: f.notes || null, remarksConst: LOGTEN_REMARKS,
     offBlocks, takeoff, landing, onBlocks,
     total: d(total), block: d(block), airborne: d(air), night: d(night),
     tachoStart: f.tachoStart == null ? null : f.tachoStart / 10, tachoEnd: f.tachoEnd == null ? null : f.tachoEnd / 10,
     dayTakeoffs: f.dayTakeoffs ?? 1, dayLandings: f.dayLandings ?? 1, nightTakeoffs: f.nightTakeoffs ?? 0, nightLandings: f.nightLandings ?? 0,
+    homeLandings: f.landings ?? 0,
     picName: crew[3] || pilot || null, pax1: crew[0] || null, pax2: crew[1] || null, pax3: crew[2] || null, passengers: f.passengers || null,
-    registration: plane?.registration || null, typeCode: plane?.typeCode || null,
+    registration: plane?.registration || null, typeCode: plane?.typeCode || null, aircraftClass: plane?.aircraftClass || null,
+    aircraftMake: plane?.aircraftMake || null, aircraftModel: plane?.aircraftModel || null, engineType: plane?.engineType || null,
   };
 }

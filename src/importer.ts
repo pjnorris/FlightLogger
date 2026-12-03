@@ -1,5 +1,5 @@
 /* CSV import: accepts this app's own export, the sheet's CSV download, and the seed format. */
-import { localTimesToUtc, parsePence, parseTenths, type Flight } from './calc.ts';
+import { parsePence, parseTenths, type Flight } from './calc.ts';
 
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -75,8 +75,7 @@ export function importFlights(text: string, defaultHome = ''): { rows: ImportRow
     const get = (k: string) => (k in cols ? (r[cols[k]!] ?? '').trim() : '');
     const date = dateOf(get('date'));
     const times = (['off', 'on', 'takeoff', 'land'] as const).map((k) => timeOf(get(k)));
-    // The app's own export says its times are UTC. The sheet and other files hold UK local time, which is converted.
-    const utc = /^utc$/i.test(get('times'));
+    // Times in an imported file are taken to be UTC, as they are stored (the app's own export has a Times column that says so).
     const start = parseTenths(get('start')), end = parseTenths(get('end'));
     const from = get('from').toUpperCase(), to = get('to').toUpperCase();
     const paidOn = dateOf(get('paidOn'));
@@ -91,9 +90,7 @@ export function importFlights(text: string, defaultHome = ''): { rows: ImportRow
     else if (paidOn === null) error = 'Paid date is not a date.';
     else if (paidRaw !== '' && (paid == null || paid < 0)) error = 'Transferred is not an amount.';
     if (error) { rows.push({ line, error }); return; }
-    const t = utc || times.every((x) => !x)
-      ? { date: date!, off: times[0]!, on: times[1]!, takeoff: times[2]!, land: times[3]! }
-      : localTimesToUtc({ date: date!, off: times[0]!, on: times[1]!, takeoff: times[2]!, land: times[3]! });
+    const t = { date: date!, off: times[0]!, on: times[1]!, takeoff: times[2]!, land: times[3]! };
     const count = (k: string) => Math.min(20, Math.max(0, Math.round(Number(get(k))) || 0));
     const feeRaw = get('fee').toLowerCase();
     // A number is the landing count; yes/true mean one landing; no column means one when it ends at the home airfield.

@@ -48,7 +48,7 @@ export function exportBookingsCsv(bookings: Booking[], names: Names): string {
 }
 
 export const DETAIL_COLUMNS: [string, string][] = [
-  ['manufacturer', 'Manufacturer / model'], ['typeCode', 'ICAO type code'], ['serial', 'Serial number'], ['year', 'Year built'], ['seats', 'Seats'],
+  ['manufacturer', 'Manufacturer / model'], ['typeCode', 'ICAO type code'], ['aircraftClass', 'Aircraft class'], ['aircraftMake', 'Aircraft make'], ['aircraftModel', 'Aircraft model'], ['engineType', 'Engine type'], ['serial', 'Serial number'], ['year', 'Year built'], ['seats', 'Seats'],
   ['engine', 'Engine'], ['propeller', 'Propeller'], ['fuel', 'Fuel grade'], ['fuelLitres', 'Usable fuel (litres)'],
   ['cruiseKt', 'Cruise (knots)'], ['emptyKg', 'Empty weight (kg)'], ['mtowKg', 'Max take-off weight (kg)'],
   ['insuranceExpiry', 'Insurance expires'], ['arcExpiry', 'ARC expires'], ['notes', 'Notes'],

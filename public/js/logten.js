@@ -86,23 +86,44 @@ export async function openLogten(only = null, mode = 'logten') {
     go(dlg).catch((e) => { dlg.error(e.message); body.replaceChildren(); });
   }
 
+  /** What is going over to LogTen: every field and value sent, and the mapped fields left out for lack of data. */
+  function debugPanel(debug) {
+    if (!debug?.length) return null;
+    const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+    return h('details', 'lt-debug',
+      h('summary', null, 'Show what is being sent'),
+      debug.map((d) => h('div', 'lt-dflight',
+        h('b', null, d.flight),
+        h('table', 'lt-dtable',
+          h('thead', null, h('tr', null, h('th', null, 'LogTen field'), h('th', null, 'Value'), h('th', null, 'From'))),
+          h('tbody', null,
+            d.sent.map((x) => h('tr', null, h('td', null, h('span', null, x.label), h('code', null, x.field)), h('td', 'mono', show(x.value)), h('td', 's', x.from))),
+            d.empty.map((x) => h('tr', 'lt-empty', h('td', null, h('span', null, x.label), h('code', null, x.field)), h('td', null, 'Not sent: no data'), h('td', 's', x.from))))))));
+  }
+
   function step2(ctl, r, ids) {
     let opened = 0;
-    const done = h('button', { class: 'btn primary', type: 'button', disabled: true }, 'I added them in LogTen');
+    const done = h('button', { class: 'btn', type: 'button', disabled: true }, 'I approved them in LogTen');
     const links = r.links.map((l, i) => h('a', {
       class: 'btn' + (r.links.length === 1 ? ' primary' : ''), href: l.url,
-      onclick: () => { opened++; done.disabled = false; },
-    }, r.links.length === 1 ? `Open LogTen (${l.count} flight${l.count === 1 ? '' : 's'})` : `Open LogTen, batch ${i + 1} of ${r.links.length} (${l.count} flight${l.count === 1 ? '' : 's'})`));
+      onclick: () => { opened++; done.disabled = false; done.classList.add('primary'); },
+    }, r.links.length === 1 ? 'Open LogTen' : `Batch ${i + 1} of ${r.links.length} (${l.count} flight${l.count === 1 ? '' : 's'})`));
     done.addEventListener('click', async () => {
       done.disabled = true;
       try { await api('/api/logten/sent', 'POST', { ids }); toast('Marked as sent to LogTen.'); ctl.close(); } catch (e) { done.disabled = false; ctl.error(e.message); }
     });
+    const n = r.count, flights = `${n} flight${n === 1 ? '' : 's'}`;
+    done.textContent = 'I approved them in LogTen';
+    const step = (num, title, text, ...controls) => h('div', 'lt-step',
+      h('span', 'lt-num', String(num)),
+      h('div', 'lt-body', h('b', null, title), h('p', null, text), h('div', 'lt-actions', controls.flat())));
     body.replaceChildren(
-      h('p', null, `${r.count} flight${r.count === 1 ? '' : 's'} ready. Tap ${r.links.length === 1 ? 'the button' : 'each button in turn'}; LogTen opens and asks you to approve. Then come back here and confirm.`),
+      h('p', 'lt-lead', `${flights} ready to send.`),
       ...(r.warnings ?? []).map((w) => h('p', 'note bad', w)),
       ...(r.skipped?.length ? [h('p', 'note', `${r.skipped.length} skipped: ${[...new Set(r.skipped.map((s) => s.reason))].join(' ')}`)] : []),
-      h('div', 'logten-links', links),
-      h('div', 'row', done));
+      step(1, 'Open LogTen', r.links.length === 1 ? 'LogTen opens and asks you to approve the flight.' : 'Open each batch in turn. LogTen asks you to approve each one.', links),
+      debugPanel(r.debug),
+      step(2, 'Confirm here', 'Once you have approved in LogTen, come back and confirm so the flight is marked as sent.', done));
     // The footer's buttons are no longer useful once the links exist.
     ctl.buttons[1].hidden = true;
   }

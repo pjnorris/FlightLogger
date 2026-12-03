@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { logbookCsv } from '../logbook.ts';
-import { DEFAULT_MAPPING, LOGTEN_FIELDS, SOURCES, cleanMapping } from '../logtenFields.ts';
+import { DEFAULT_MAPPING, LOGTEN_FIELDS, SOURCES, cleanMapping, cleanOwnFields, sourceValues, type LogtenField } from '../logtenFields.ts';
 import { logtenEntity, logtenHash, logtenLinks, logtenSkip } from '../logten.ts';
 import { requireAdmin, type Ctx, type Env } from '../ctx.ts';
 import type { AirfieldPositions, Flight } from '../calc.ts';
@@ -16,27 +16,48 @@ export function logtenRoutes(app: Hono<Env>, ctx: Ctx) {
   try { positions = JSON.parse(readFileSync(join(ctx.publicDir, 'airfield-pos.json'), 'utf8')); } catch { /* no positions */ }
 
   /** The administrator's field mapping, or the default one until they save it. */
+  const ownFields = (): LogtenField[] => {
+    const raw = store.kv('logten_ownfields');
+    if (!raw) return [];
+    try { return cleanOwnFields(JSON.parse(raw)); } catch { return []; }
+  };
   const mapping = (): Record<string, string> => {
     const raw = store.kv('logten_mapping');
     if (!raw) return DEFAULT_MAPPING;
-    try { return cleanMapping(JSON.parse(raw)); } catch { return DEFAULT_MAPPING; }
+    try { return cleanMapping(JSON.parse(raw), ownFields()); } catch { return DEFAULT_MAPPING; }
   };
 
   /** Settings, LogTen field mappings. LogTen's API cannot report its fields, so these come from its published reference. */
-  app.get('/api/admin/logten/fields', requireAdmin, (c) => c.json({ fields: LOGTEN_FIELDS, sources: SOURCES, mapping: mapping(), defaults: DEFAULT_MAPPING, custom: !!store.kv('logten_mapping') }));
+  app.get('/api/admin/logten/fields', requireAdmin, (c) => c.json({ fields: [...LOGTEN_FIELDS, ...ownFields()], sources: SOURCES, mapping: mapping(), defaults: DEFAULT_MAPPING, custom: !!store.kv('logten_mapping') }));
   app.put('/api/admin/logten/mapping', requireAdmin, async (c) => {
     const body = await c.req.json();
-    if (body?.reset) { store.delKv('logten_mapping'); return c.json({ mapping: DEFAULT_MAPPING, custom: false }); }
+    if (body?.reset) { store.delKv('logten_mapping'); store.delKv('logten_ownfields'); return c.json({ mapping: DEFAULT_MAPPING, custom: false }); }
     let clean: Record<string, string>;
-    try { clean = cleanMapping(body?.mapping); } catch (e: any) { throw new ValidationError(e.message); }
+    let own: LogtenField[];
+    try { own = cleanOwnFields(body?.ownFields); clean = cleanMapping(body?.mapping, own); } catch (e: any) { throw new ValidationError(e.message); }
     if (!clean.flight_flightDate) throw new ValidationError('The flight date must be sent, or LogTen cannot place the flight.');
     store.setKv('logten_mapping', JSON.stringify(clean));
+    store.setKv('logten_ownfields', JSON.stringify(own.map(({ key, label, type }) => ({ key, label, type }))));
     return c.json({ mapping: clean, custom: true, fields: Object.values(clean).filter(Boolean).length });
   });
 
-  const entityFor = (f: Flight) => {
+  const planeFor = (f: Flight) => {
     const p = f.planeId ? store.getPlane(f.planeId) : null;
-    return logtenEntity(f, p ? { registration: p.registration, typeCode: p.details.typeCode } : null, (f.userId ? store.getUser(f.userId)?.name : '') ?? '', positions, mapping());
+    return p ? { registration: p.registration, typeCode: p.details.typeCode, aircraftClass: p.details.aircraftClass, aircraftMake: p.details.aircraftMake, aircraftModel: p.details.aircraftModel, engineType: p.details.engineType } : null;
+  };
+  const pilotOf = (f: Flight) => (f.userId ? store.getUser(f.userId)?.name : '') ?? '';
+  const entityFor = (f: Flight) => logtenEntity(f, planeFor(f), pilotOf(f), positions, mapping());
+  /** What goes to LogTen for one flight, and which mapped fields were left out because there was nothing to put in them. */
+  const debugFor = (f: Flight) => {
+    const m = mapping(), values = sourceValues(f, planeFor(f), pilotOf(f), positions);
+    const label = (k: string) => [...LOGTEN_FIELDS, ...ownFields()].find((x) => x.key === k)?.label ?? k;
+    const source = (id: string) => SOURCES.find((s) => s.id === id)?.label ?? id;
+    const e = entityFor(f);
+    return {
+      flight: `${f.date} ${f.from} to ${f.to}`,
+      sent: Object.entries(e).filter(([k]) => k !== 'entity_name' && k !== 'flight_key').map(([k, v]) => ({ field: k, label: label(k), value: v, from: m[k] ? source(m[k]) : '' })),
+      empty: Object.entries(m).filter(([k, id]) => id && (values[id] == null || values[id] === '')).map(([k, id]) => ({ field: k, label: label(k), from: source(id) })),
+    };
   };
 
   /** Flights the person asked for that they may send: their own (an administrator may send anyone's). */
@@ -73,7 +94,7 @@ export function logtenRoutes(app: Hono<Env>, ctx: Ctx) {
     for (const regs of new Set(flights.map((f) => (f.planeId ? store.getPlane(f.planeId) : null)).filter((p) => p && !p.details.typeCode).map((p) => p!.registration))) {
       warnings.push(`${regs} has no ICAO type code, so LogTen will not know its type. An administrator can add one under Settings, Aircraft.`);
     }
-    return c.json({ links: logtenLinks(flights.map(entityFor)), count: flights.length, skipped, warnings });
+    return c.json({ links: logtenLinks(flights.map(entityFor)), count: flights.length, skipped, warnings, debug: flights.map(debugFor) });
   });
 
   /** The chosen flights as a CSV in the UK / EASA logbook layout. Returned as JSON so the page can save it as a file. */

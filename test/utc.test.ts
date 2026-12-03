@@ -70,10 +70,10 @@ test('restoring a backup made before UTC converts its flights; a current one is 
   assert.equal(b.listFlights().find((x) => x.id === 'a')!.off, '11:16', 'already UTC, so not converted again');
 });
 
-test('CSV import converts the sheet\'s UK local times, but not the app\'s own UTC export', () => {
-  const sheet = 'date,from,to,off,on,takeoff,landing,start,end\n2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,\n';
-  const r = importFlights(sheet).rows[0]!.flight!;
-  assert.deepEqual([r.date, r.off, r.takeoff, r.land, r.on], ['2026-06-07', '10:16', '10:23', '10:45', '10:47']);
+test('CSV import takes the times in the file as UTC, with or without the Times column', () => {
+  const plain = 'date,from,to,off,on,takeoff,landing,start,end\n2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,\n';
+  const r = importFlights(plain).rows[0]!.flight!;
+  assert.deepEqual([r.date, r.off, r.takeoff, r.land, r.on], ['2026-06-07', '11:16', '11:23', '11:45', '11:47']);
   const own = 'date,from,to,off,on,takeoff,landing,start,end,times\n2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,\n';
   const u = importFlights(own).rows[0]!.flight!;
   assert.deepEqual([u.date, u.off, u.takeoff, u.land, u.on], ['2026-06-07', '10:16', '10:23', '10:45', '10:47']);
