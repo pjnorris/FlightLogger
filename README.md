@@ -1,4 +1,4 @@
-# G-ABCD Flight Cost Log
+# Flight Cost Log
 
 Tracks the cost of hiring a club aircraft: flights, tacho-based charges, landing fees, payments and a running balance. Self-hosted, one user, works on desktop and phone. It replaced a Google Sheet; the sheet's CSV download can still be imported. Behaviour and UI are ported from `reference/prototype.html`; `CLAUDE.md` holds the original brief.
 
