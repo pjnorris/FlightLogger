@@ -1,4 +1,4 @@
-import { S, api, app, activePlanes, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, isAdmin, modal, planeReg, toast } from './common.js';
+import { S, api, app, activePlanes, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, isAdmin, isPhone, modal, planeReg, toast } from './common.js';
 import { richEditor, richView } from './rich.js';
 
 /*
@@ -168,11 +168,11 @@ function defectDialog(d, images = [], onSaved) {
       },
     }],
   });
-  setTimeout(() => (d ? ed.focus() : f.inputs.title.focus()), 0);
+  if (!isPhone()) setTimeout(() => (d ? ed.focus() : f.inputs.title.focus()), 0); // on a phone, no keyboard until a field is tapped
 }
 
 /* ---------- one defect ---------- */
-async function openDefect(id) {
+export async function openDefect(id) {
   let data;
   try { data = await api('/api/defects/' + id); } catch (e) { toast(e.message, true); return; }
   const show = (x) => {
@@ -238,6 +238,20 @@ async function openDefect(id) {
 }
 
 /* ---------- the list ---------- */
+/** Table rows for a list of defects; a row opens the defect. */
+export function defectRows(list) {
+  return list.map((d) => h('tr', { class: 'clickable' + (d.closed ? ' closed' : ''), tabindex: '0', onclick: () => openDefect(d.id), onkeydown: (e) => { if (e.key === 'Enter') openDefect(d.id); } },
+    h('td', 'nowrap', fmtDateTime(d.reportedAt)),
+    h('td', null, d.planeReg),
+    h('td', 'defect-title-cell', h('b', null, d.title), ' ', d.images > 0 && h('span', { class: 'note', title: d.images + ' photo(s)' }, '📷' + d.images), ' ', d.comments > 0 && h('span', { class: 'note', title: d.comments + ' comment(s)' }, '💬' + d.comments)),
+    h('td', null, severityPill(d.severity)),
+    h('td', null, statusPill(d.status), d.status === 'scheduled' && d.scheduledFor ? h('div', 'note', dmy(d.scheduledFor)) : null, (d.status === 'rectified' || d.status === 'no_fault') && d.rectifiedAt ? h('div', 'note', dmy(d.rectifiedAt)) : null),
+    h('td', null, d.reporterName + (d.mine ? ' (you)' : ''))));
+}
+export const defectTable = (rows) => h('div', 'scroll', h('table', 'defectTable', h('thead', null, h('tr', null, ['Found', 'Aircraft', 'Defect', 'Severity', 'Status', 'Reported by'].map((t) => h('th', null, t)))), h('tbody', null, rows)));
+/** "Report a defect": opens the form, then the new defect. */
+export const reportButton = (cls = 'btn primary') => h('button', { class: cls, type: 'button', onclick: () => defectDialog(null, [], async (res) => { await app.rerender(); openDefect(res.defect.id); }) }, 'Report a defect');
+
 export async function render(view, parts = []) {
   const { defects } = await api('/api/defects');
   if (isAdmin()) {
@@ -253,23 +267,17 @@ export async function render(view, parts = []) {
     && (filters.show === 'all' || (filters.show === 'open' ? !d.closed : filters.show === 'mine' ? d.mine : d.closed)));
   const redraw = () => { view.replaceChildren(); render(view); };
   const open = defects.filter((d) => !d.closed).length;
-  const rows = shown.map((d) => h('tr', { class: 'clickable' + (d.closed ? ' closed' : ''), tabindex: '0', onclick: () => openDefect(d.id), onkeydown: (e) => { if (e.key === 'Enter') openDefect(d.id); } },
-    h('td', 'nowrap', fmtDateTime(d.reportedAt)),
-    h('td', null, d.planeReg),
-    h('td', 'defect-title-cell', h('b', null, d.title), ' ', d.images > 0 && h('span', { class: 'note', title: d.images + ' photo(s)' }, '📷' + d.images), ' ', d.comments > 0 && h('span', { class: 'note', title: d.comments + ' comment(s)' }, '💬' + d.comments)),
-    h('td', null, severityPill(d.severity)),
-    h('td', null, statusPill(d.status), d.status === 'scheduled' && d.scheduledFor ? h('div', 'note', dmy(d.scheduledFor)) : null, (d.status === 'rectified' || d.status === 'no_fault') && d.rectifiedAt ? h('div', 'note', dmy(d.rectifiedAt)) : null),
-    h('td', null, d.reporterName + (d.mine ? ' (you)' : ''))));
+  const rows = defectRows(shown);
   const sel = (key, options) => h('select', { class: 'compact', 'aria-label': key, onchange: (e) => { filters[key] = e.target.value; redraw(); } }, options.map(([v, l]) => h('option', { value: v, selected: filters[key] === v }, l)));
   view.append(h('div', 'wrap',
     h('header', 'page-head', h('h1', null, 'Defects'),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => defectDialog(null, [], async (res) => { await app.rerender(); openDefect(res.defect.id); }) }, 'Report a defect')),
+      reportButton()),
     h('section', 'panel',
       h('div', 'bar defect-filters',
         planes.length > 1 && sel('plane', [['', 'All aircraft'], ...planes]),
         sel('show', [['open', `Open (${open})`], ['closed', 'Closed'], ['mine', 'Reported by me'], ['all', 'All']])),
       rows.length
-        ? h('div', 'scroll', h('table', 'defectTable', h('thead', null, h('tr', null, ['Found', 'Aircraft', 'Defect', 'Severity', 'Status', 'Reported by'].map((t) => h('th', null, t)))), h('tbody', null, rows)))
+        ? defectTable(rows)
         : h('p', { class: 'note' }, filters.show === 'open' ? 'No open defects.' : 'Nothing to show.'),
       h('p', { class: 'note' }, isAdmin()
         ? 'Open a defect to edit it, change its status, comment, or record its rectification. Pilots can report defects and correct their own while they are open.'

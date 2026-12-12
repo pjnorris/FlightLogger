@@ -19,9 +19,9 @@ const ADMIN_ONLY = new Set(['settings', 'gaps', 'missing', 'reports', 'audit', '
 const TABS = ['notices', 'log', 'calendar'];
 
 function route() {
-  // The notice board is the first page after signing in (and whenever the app opens without a page in the address).
+  // Home (notices and open defects) is the first page after signing in (and whenever the app opens without a page in the address).
   const parts = (location.hash.replace(/^#\/?/, '') || 'notices').split('/');
-  let name = parts[0];
+  let name = parts[0] === 'home' ? (parts[0] = 'notices') : parts[0]; // #/home works too
   if (!views[name] || (ADMIN_ONLY.has(name) && !isAdmin())) { name = 'notices'; parts[0] = 'notices'; }
   return { name, parts };
 }
@@ -31,7 +31,7 @@ function renderChrome(name) {
   const nav = $('#nav');
   nav.replaceChildren();
   nav.append(h('button', { class: 'btn primary nav-feedback', type: 'button', onclick: () => feedback.openFeedback(() => (route().name === 'feedback' ? app.rerender() : undefined)) }, 'Give feedback'));
-  const links = [['notices', 'Notice board'], ['log', 'Flight log'], ['calendar', 'Calendar'], ['defects', 'Defects']];
+  const links = [['notices', 'Home'], ['log', 'Flight log'], ['calendar', 'Calendar'], ['defects', 'Defects']];
   if (isAdmin()) links.push(['noticeadmin', 'Manage notices'], ['reports', 'Reports'], ['gaps', 'Missing tacho'], ['missing', 'Missing flights'], ['audit', 'Audit log'], ['feedback', 'Feedback'], ['releasenotes', 'Release notes'], ['settings', 'Settings']);
   for (const [id, label] of links) {
     const a = h('a', { href: '#/' + id, class: TABS.includes(id) ? 'in-tabbar' : null }, label);
@@ -58,7 +58,7 @@ const ICONS = {
   log: '<svg viewBox="0 0 24 24"><path d="M3 12l18-8-5 16-4-6-9-2z"/><path d="M12 14l9-10"/></svg>',
   calendar: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   more: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
-  notices: '<svg viewBox="0 0 24 24"><path d="M4 10v4a1 1 0 0 0 1 1h2l5 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
+  notices: '<svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h5v-6h3v6h5V10"/></svg>',
 };
 const icon = (k) => { const s = h('span', { class: 'ico', 'aria-hidden': 'true' }); s.innerHTML = ICONS[k]; return s; }; // fixed markup, no user data
 function renderTabbar(name) {
@@ -72,7 +72,7 @@ function renderTabbar(name) {
       more.setAttribute('aria-expanded', String(open));
     },
   }, icon('more'), h('span', null, 'More'));
-  const noticeTab = tab('notices', 'Notices');
+  const noticeTab = tab('notices', 'Home');
   if (name !== 'notices' && notices.unseenCount()) noticeTab.append(h('span', { class: 'badge tab-badge' }, notices.unseenCount()));
   $('#tabbar').replaceChildren(noticeTab, tab('log', 'Flight log'), tab('calendar', 'Calendar'), more);
 }
@@ -103,7 +103,7 @@ async function render(reload = false) {
   try {
     if (reload) await loadState();
     const { name, parts } = route();
-    document.title = { notices: 'Notice board', noticeadmin: 'Manage notices', defects: 'Defects', log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', missing: 'Missing flights', settings: 'Settings', reports: 'Reports', audit: 'Audit log', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account' }[name] + ' – Flight log';
+    document.title = { notices: 'Home', noticeadmin: 'Manage notices', defects: 'Defects', log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', missing: 'Missing flights', settings: 'Settings', reports: 'Reports', audit: 'Audit log', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account' }[name] + ' – Flight log';
     renderChrome(name);
     const view = $('#view');
     view.replaceChildren();

@@ -1488,3 +1488,42 @@ test('notice board pages', async () => {
   assert.equal((await call(app, 'GET', '/api/notices?per=7', undefined, pat.cookie)).json.per, 10, 'only the offered page sizes');
   assert.equal((await call(app, 'GET', '/api/admin/notices', undefined, adminCookie)).json.per, 20);
 });
+
+test('an aircraft with an open unserviceable defect cannot be booked by anyone, administrators and maintenance slots included', async () => {
+  const { app, store } = setup('2026-08-01');
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const slot = { planeId: plane.id, start: '2026-08-10T09:00', end: '2026-08-10T11:00', notes: 'local' };
+  const before = await call(app, 'POST', '/api/bookings', slot, pat.cookie);
+  assert.equal(before.res.status, 201);
+  const report = { planeId: plane.id, reportedAt: '2026-08-01T10:00', title: 'Oil leak', description: '<p>Under the cowling.</p>', category: 'engine', severity: 'minor' };
+  const d = await call(app, 'POST', '/api/defects', report, pat.cookie);
+  const id = d.json.defect.id;
+  const state = async (cookie: string) => (await call(app, 'GET', '/api/state', undefined, cookie)).json.planes.find((p: any) => p.id === plane.id).unserviceable;
+  // Minor: still bookable.
+  assert.equal(await state(pat.cookie), false);
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-08-11T09:00', end: '2026-08-11T10:00' }, pat.cookie)).res.status, 201);
+  // Unserviceable: grounded for pilots and admins alike.
+  await call(app, 'PUT', '/api/defects/' + id, { ...report, severity: 'unserviceable' }, pat.cookie);
+  assert.equal(await state(pat.cookie), true);
+  assert.equal(await state(adminCookie), true);
+  const refused = await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-08-12T09:00', end: '2026-08-12T10:00' }, pat.cookie);
+  assert.equal(refused.res.status, 409);
+  assert.match(refused.json.error, /unserviceable \(Oil leak\)/);
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-08-12T09:00', end: '2026-08-12T10:00' }, adminCookie)).res.status, 409);
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, kind: 'maintenance', start: '2026-08-12T09:00', end: '2026-08-12T17:00' }, adminCookie)).res.status, 409, 'not even a maintenance slot');
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, kind: 'maintenance', start: '2026-08-13T09:00', end: '2026-08-13T10:00' }, pat.cookie)).res.status, 409);
+  // An administrator's existing booking is treated the same: it cannot be moved either.
+  const mine = (await call(app, 'GET', '/api/bookings/list', undefined, adminCookie)).json.bookings.find((x: any) => x.start === '2026-08-11T09:00');
+  assert.equal((await call(app, 'PUT', '/api/bookings/' + mine.id, { ...slot, start: '2026-08-11T10:00', end: '2026-08-11T11:00' }, adminCookie)).res.status, 409);
+  // An earlier booking keeps its slot: notes can change, it can be cancelled, but it cannot move.
+  const bid = before.json.booking.id;
+  assert.equal((await call(app, 'PUT', '/api/bookings/' + bid, { ...slot, notes: 'waiting for the fix' }, pat.cookie)).res.status, 200);
+  assert.equal((await call(app, 'PUT', '/api/bookings/' + bid, { ...slot, start: '2026-08-10T10:00' }, pat.cookie)).res.status, 409);
+  // Rectified: bookable again.
+  assert.equal((await call(app, 'PUT', '/api/defects/' + id, { ...report, severity: 'unserviceable', status: 'rectified' }, adminCookie)).res.status, 200);
+  assert.equal(await state(pat.cookie), false);
+  assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-08-12T18:00', end: '2026-08-12T19:00' }, pat.cookie)).res.status, 201);
+  assert.equal((await call(app, 'DELETE', '/api/bookings/' + bid, undefined, pat.cookie)).res.status, 200);
+});

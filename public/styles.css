@@ -128,6 +128,7 @@ dialog{border:1px solid var(--line);border-radius:14px;padding:0;background:var(
 dialog::backdrop{background:rgba(8,14,19,.55)}
 .dlg-head{padding:16px 20px;border-bottom:1px solid var(--line)}
 .dlg-head h2{font-family:var(--display);font-size:20px;font-weight:600}
+.dlg-head h2:focus{outline:none} /* focused on phones only so no field is, see modal() */
 .dlg-body{padding:16px 20px;display:flex;flex-direction:column;gap:16px}
 .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .grid .span2{grid-column:span 2}
@@ -647,15 +648,44 @@ legend .sunInfo{display:inline-flex;gap:14px;margin-left:14px;font-size:12px;fon
 
 /* ---------- notice board ---------- */
 .notice-list{display:flex;flex-direction:column;gap:14px}
-.notice{margin:0}
+.home-section{margin-bottom:22px}
+.home-h{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:18px}
+.home-h-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.home-h-row .home-h{margin:0}
+.home-count{display:inline-block;min-width:22px;padding:1px 7px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13px;text-align:center}
+.notice{margin:0;display:block} /* a <details>: no flex gap for its hidden body */
 .notice.pinned{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent)}
 .notice-head{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}
 .notice-head h2{margin:0;font-family:var(--display);font-size:22px;text-transform:none;letter-spacing:0;color:var(--ink)}
 .notice-head .pill{margin-top:4px;white-space:nowrap}
-.notice-meta{margin:4px 0 10px}
+.notice-meta{display:block;margin:4px 0 0}
+.notice>summary{list-style:none;cursor:pointer;position:relative;padding-right:28px}
+.notice>summary::-webkit-details-marker{display:none}
+.notice>summary::after{content:'';position:absolute;right:4px;top:10px;width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .15s}
+.notice[open]>summary::after{transform:rotate(-135deg);top:14px}
+.notice[open]>summary{margin-bottom:10px}
+.notice:not([open]){padding-top:10px;padding-bottom:10px}
+.notice:not([open]) .notice-head h2{font-size:17px}
+.notice:not([open]) .notice-head .pill{margin-top:1px}
+.notice:not([open]) .notice-meta{margin-top:1px;font-size:12px}
+.notice:not([open])>summary::after{top:7px}
+.notice-list:has(.notice:not([open]) + .notice:not([open])){gap:8px}
+.home-more{margin-top:10px}
+.home-more>summary{cursor:pointer;font-weight:600;padding:6px 0}
+.home-more[open]>summary{margin-bottom:8px}
 .notice-warnings{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
 a.banner{color:inherit;text-decoration:none}
 a.banner:hover{border-width:2px;padding:9px 13px}
+/* Home: open defects */
+.defect-alert{display:flex;align-items:center;gap:14px;margin-bottom:16px;padding:14px 18px;border-radius:12px;background:#b3261e;color:#fff;text-decoration:none;box-shadow:0 2px 8px rgba(179,38,30,.25)}
+.defect-alert:hover,.defect-alert:focus-visible{background:#951f18;color:#fff}
+.defect-alert:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.defect-alert-icon{font-size:26px;line-height:1}
+.defect-alert-text{display:flex;flex-direction:column;gap:2px;flex:1;font-size:14px}
+.defect-alert-text b{font-size:17px}
+.defect-alert-grounded{font-weight:700;text-transform:uppercase;letter-spacing:.03em;font-size:13px}
+.defect-alert-go{font-weight:700;white-space:nowrap;padding:6px 12px;border:1.5px solid rgba(255,255,255,.8);border-radius:8px}
+@media (max-width:760px){.defect-alert{flex-wrap:wrap;gap:10px}.defect-alert-go{margin-left:36px}}
 .noticeTable td{vertical-align:top}
 .notice-title-cell .note{margin-top:2px;max-width:50ch}
 tr.clickable{cursor:pointer}

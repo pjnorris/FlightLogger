@@ -21,5 +21,6 @@ services:
       DB_PATH: /app/data/flightlogger.db
       BACKUP_DIR: /app/backups
       HOME: /tmp
+      SESSION_SECRET: ${SESSION_SECRET:-} # as in production: the key that signs sign-ins and encrypts saved passwords (blank: one kept in the database)
     volumes:
       - ./:/app

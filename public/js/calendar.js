@@ -3,7 +3,7 @@ import { sortFlights } from '/calc.js';
 import { dayLine } from './dayline.js';
 import {
   allDayToggle, isPhone, S, addMonth, api, app, activePlanes, activeUsers, defaultPlaneId, newDefaultPlane, cancelAction, confirmDialog, fmtDateTime, form, h, isAdmin, modal, monthLabel, monthPopup, monthNow,
-  optionsOf, planeReg, plane, todayISO, toast, userName,
+  optionsOf, planeReg, plane, todayISO, toast, userName, bookingClosed, flyablePlanes,
 } from './common.js';
 
 /* The month and aircraft are remembered in this browser. */
@@ -57,6 +57,15 @@ function maintenanceWarnings(pid) {
   }
   return out;
 }
+
+/** "Book the aircraft", or, when every aircraft is unserviceable, a disabled button saying why (for everyone, administrators included). */
+export function bookButton(date = todayISO()) {
+  const closed = bookingClosed();
+  if (!closed) return h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, date) }, 'Book the aircraft');
+  return h('button', { class: 'btn primary', type: 'button', disabled: true, title: closed, 'aria-label': 'Book the aircraft (closed: ' + closed + ')' }, 'Booking closed');
+}
+/** Whether a click on a day may open a new booking (not when every aircraft is unserviceable). */
+const canStartBooking = () => !bookingClosed();
 
 export async function render(view) {
   const planes = activePlanes();
@@ -135,7 +144,7 @@ export async function render(view) {
     const past = selected < today;
     agenda.replaceChildren(
       h('div', 'agenda-head', h('h2', null, dayLong(selected + 'T00:00')),
-        !past && !fullyBlocked(selected) && h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, selected) }, 'Book this day')),
+        !past && !fullyBlocked(selected) && canStartBooking() && h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, selected) }, 'Book this day')),
       items.length ? h('div', 'agenda-items', items) : h('p', { class: 'muted' }, past ? 'Nothing was booked.' : 'Free all day.'));
   };
 
@@ -149,7 +158,7 @@ export async function render(view) {
       class: 'day' + (out ? ' out' : '') + (past ? ' past' : '') + (ds === today ? ' today' : '') + (ds === selected ? ' sel' : '') + (items.length ? '' : ' empty-day'),
       role: 'gridcell', tabindex: '-1', 'aria-disabled': past ? 'true' : null, 'data-date': ds,
       onclick: () => {
-        if (!phone) { if (!past && !fullyBlocked(ds)) openBooking(null, ds); return; }
+        if (!phone) { if (!past && !fullyBlocked(ds) && canStartBooking()) openBooking(null, ds); return; }
         selected = ds;
         grid.querySelector('.day.sel')?.classList.remove('sel');
         cell.classList.add('sel');
@@ -163,7 +172,7 @@ export async function render(view) {
 
   view.append(h('div', 'wrap',
     h('header', 'page-head logHead', h('h1', null, 'Calendar'),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, todayISO()) }, 'Book the aircraft')),
+      bookButton()),
     h('div', 'bar logBar',
       h('button', { class: 'btn small', type: 'button', onclick: () => { listMode = true; remember(); app.rerender(); } }, 'List view'),
       h('div', 'month-nav',
@@ -196,6 +205,9 @@ function openBooking(b, date) {
   const past = !!b && b.end <= todayISO() + 'T00:00'; // ended before today: view only, for everyone
   const editable = !past && (!b || admin || b.userId === S.me.id);
   const planes = activePlanes();
+  // A new booking starts on an aircraft that can fly.
+  const flyable = flyablePlanes();
+  const startPlane = b?.planeId ?? (plane(planeId)?.unserviceable && flyable.length ? flyable[0].id : planeId);
   const instructors = S.users.filter((u) => (u.id === b?.instructorId) || ((!u.status || u.status === 'active') && u.instructor && u.id !== (b?.userId ?? S.me.id)));
 
   if (b && !editable) {
@@ -212,7 +224,7 @@ function openBooking(b, date) {
   }
 
   const f = form([
-    { key: 'planeId', label: 'Aircraft', type: 'select', options: optionsOf(planes, (p) => p.registration), value: b?.planeId ?? planeId, span: 4 },
+    { key: 'planeId', label: 'Aircraft', type: 'select', options: optionsOf(planes, (p) => p.registration + (p.unserviceable ? ' (unserviceable)' : '')), value: startPlane, span: 4 },
     { key: 'userId', label: 'Pilot', type: 'select', options: optionsOf(activeUsers(), (u) => u.name), value: b?.userId ?? S.me.id, span: 2, hidden: !admin },
     { key: 'kind', label: 'Type', type: 'select', options: [['booking', 'Booking'], ['maintenance', 'Maintenance']], value: b?.kind ?? 'booking', span: 2, hidden: !admin },
     { key: 'start', label: 'From', type: 'datetime', minuteStep: 15, min: b ? undefined : todayISO() + 'T00:00', value: b?.start ?? `${date}T09:00`, span: 2 },
@@ -221,10 +233,22 @@ function openBooking(b, date) {
     { key: 'instructorId', label: 'Instructor', type: 'select', options: [['', 'None'], ...optionsOf(instructors, (u) => u.name)], value: b?.instructorId ?? '', span: 4, hint: instructors.length ? '' : (admin ? 'No instructors yet. Mark people as instructors in Settings, Users.' : '') },
     { key: 'notes', label: 'Notes (visible to everyone)', type: 'textarea', value: b?.notes ?? '' },
   ]);
+  // Grounded aircraft cannot be chosen, by anyone; an existing booking on one may stay where it is.
+  const groundNote = h('p', { class: 'hint ground-note', role: 'status' });
+  f.inputs.planeId.closest('.field').append(groundNote);
+  const keepsSlot = (v) => b && v.planeId === b.planeId && v.start === b.start && v.end === b.end; // an existing slot may stay
+  for (const o of f.inputs.planeId.options) if (plane(o.value)?.unserviceable && o.value !== b?.planeId) o.disabled = true;
+  const syncGround = () => {
+    const g = plane(f.inputs.planeId.value)?.unserviceable;
+    groundNote.hidden = !g;
+    groundNote.textContent = !g ? '' : b ? 'This aircraft is unserviceable. You can keep this booking or cancel it, but not move it.' : 'This aircraft is unserviceable and cannot be booked.';
+  };
+  f.inputs.planeId.addEventListener('change', syncGround);
   allDayToggle(f.inputs.start, f.inputs.end, f.inputs.allDay);
   const syncKind = () => { f.inputs.instructorId.closest('.field').hidden = f.inputs.kind.value === 'maintenance'; };
   f.inputs.kind.addEventListener('change', syncKind);
   syncKind();
+  syncGround();
   // The day on the right: what is already taken, and click-and-drag to choose the time.
   const line = dayLine({
     planeId: f.inputs.planeId.value, start: f.inputs.start.value, ignoreId: b?.id,
@@ -256,6 +280,7 @@ function openBooking(b, date) {
     const v = f.values();
     if (!v.start || !v.end) throw new Error('Enter a start and end time.');
     if (v.end <= v.start) throw new Error('The booking must end after it starts.');
+    if (plane(v.planeId)?.unserviceable && !keepsSlot(v)) throw new Error(`${planeReg(v.planeId)} is unserviceable and cannot be booked until the defect is fixed.`);
     const body = { planeId: v.planeId, instructorId: v.kind === 'maintenance' ? '' : v.instructorId, kind: admin ? v.kind : undefined, userId: admin ? v.userId : undefined, start: v.start, end: v.end, notes: v.notes };
     await (b ? api('/api/bookings/' + b.id, 'PUT', body) : api('/api/bookings', 'POST', body));
     toast(b ? 'Booking updated.' : 'Booking made.');
@@ -317,7 +342,7 @@ async function renderList(view) {
   });
   view.append(h('div', 'wrap',
     h('header', 'page-head logHead', h('h1', null, 'Calendar'),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => openBooking(null, todayISO()) }, 'Book the aircraft')),
+      bookButton()),
     h('div', 'bar ' + (admin ? 'logBar' : 'calBar'),
       h('button', { class: 'btn small', type: 'button', onclick: () => { listMode = false; remember(); app.rerender(); } }, 'Calendar view'),
       h('span', 'grow'), whenSel, admin && pilotSelect()),

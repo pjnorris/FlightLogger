@@ -9,7 +9,7 @@ import { ValidationError, parseBooking, parseFeedback, parseFeedbackImages, pars
 
 /** The "About" box: who made the app and a short biography. The creator and biography can be changed in Settings, General. */
 import { readVersion } from '../version.ts';
-import { openDefectWarnings } from './defects.ts';
+import { groundingDefect, openDefectWarnings } from './defects.ts';
 import { localToday } from './notices.ts';
 
 const VERSION = readVersion();
@@ -110,9 +110,9 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     };
     const planes = store.listPlanes()
       .filter((p) => admin || (p.active && p.bookable))
-      .map((p) => ({ ...p, serviceDueT10: dueAt(p) }))
+      .map((p) => ({ ...p, serviceDueT10: dueAt(p), unserviceable: !!groundingDefect(store, p.id) }))
       // Rates are costs: standard users do not get them.
-      .map((p) => (admin ? p : { id: p.id, registration: p.registration, description: p.description, home: p.home, active: p.active, bookable: p.bookable, isDefault: p.isDefault, serviceDueT10: p.serviceDueT10 }));
+      .map((p) => (admin ? p : { id: p.id, registration: p.registration, description: p.description, home: p.home, active: p.active, bookable: p.bookable, isDefault: p.isDefault, serviceDueT10: p.serviceDueT10, unserviceable: p.unserviceable }));
     const allUsers = store.listUsers();
     const users = allUsers
       .filter((u) => u.status === 'active' || u.status === 'disabled')
@@ -233,10 +233,13 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     return c.json({ bookings: me.role === 'admin' ? all : all.filter((b) => b.userId === me.id || b.instructorId === me.id) });
   });
 
-  const checkBooking = (planeId: string, start: string, end: string, ignoreId?: string, admin = false) => {
+  /** No one books a grounded aircraft, administrators and maintenance slots included; `unchanged` lets an existing booking keep its slot while other details change. */
+  const checkBooking = (planeId: string, start: string, end: string, ignoreId?: string, admin = false, unchanged = false) => {
     const plane = store.getPlane(planeId);
     if (!plane || !plane.active) throw new ValidationError('Choose an active aircraft.');
     if (!admin && !plane.bookable) throw new ValidationError('That aircraft is not bookable.');
+    const grounded = unchanged ? undefined : groundingDefect(store, planeId);
+    if (grounded) throw new HttpError(409, `${plane.registration} is unserviceable (${grounded.title}) and cannot be booked until the defect is fixed.`);
     const block = store.blockConflict(planeId, start, end);
     if (block) throw new HttpError(409, `${plane.registration} is unavailable then${block.reason ? ` (${block.reason})` : ''}.`);
     const clash = store.bookingConflict(planeId, start, end, ignoreId);
@@ -280,8 +283,8 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     const me = c.get('user');
     const b = parseBooking(await c.req.json());
     if (b.start < todayStart()) throw new ValidationError('A booking cannot start before today.');
-    checkBooking(b.planeId, b.start, b.end, undefined, me.role === 'admin');
     if (me.role !== 'admin') b.kind = 'booking'; // only admins can block the aircraft for maintenance
+    checkBooking(b.planeId, b.start, b.end, undefined, me.role === 'admin');
     const owner = bookingOwner(me, b.userId);
     const booking = { id: randomUUID(), ...b, userId: owner, instructorId: checkPeople(b.kind, owner, b.instructorId, b.start, b.end) };
     store.saveBooking(booking);
@@ -296,8 +299,9 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     if (old.end <= todayStart()) throw new ValidationError(PAST);
     const b = parseBooking(await c.req.json());
     if (b.start !== old.start && b.start < todayStart()) throw new ValidationError('A booking cannot start before today.');
-    checkBooking(b.planeId, b.start, b.end, old.id, me.role === 'admin');
     if (me.role !== 'admin') b.kind = old.kind;
+    // A booking made before the aircraft was grounded can still be edited (notes, instructor) or cancelled, but not moved.
+    checkBooking(b.planeId, b.start, b.end, old.id, me.role === 'admin', b.planeId === old.planeId && b.start === old.start && b.end === old.end);
     const owner = me.role === 'admin' ? bookingOwner(me, b.userId || old.userId) : old.userId;
     const booking = { id: old.id, ...b, userId: owner, instructorId: checkPeople(b.kind, owner, b.instructorId, b.start, b.end, old.id) };
     store.saveBooking(booking);

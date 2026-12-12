@@ -129,6 +129,11 @@ export function parseDefectImages(list: unknown): { id: string; name: string; mi
 }
 
 /** Open defects that make an aircraft unserviceable or restricted, for the calendar and notice board warnings. */
+/** The open unserviceable defect that grounds this aircraft, if any. No one can book a grounded aircraft, administrators included. */
+export function groundingDefect(store: Store, planeId: string): Defect | undefined {
+  return store.listDefects().find((d) => d.planeId === planeId && d.severity === 'unserviceable' && !CLOSED_STATUSES.has(d.status));
+}
+
 export function openDefectWarnings(store: Store, planeIds: Set<string>) {
   return store.listDefects()
     .filter((d) => !CLOSED_STATUSES.has(d.status) && d.severity !== 'minor' && planeIds.has(d.planeId))

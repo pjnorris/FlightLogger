@@ -44,6 +44,14 @@ export const plane = (id) => S.planes.find((p) => p.id === id);
 export const planeReg = (id) => plane(id)?.registration ?? '–';
 /** Aircraft offered for booking and for new flights: active and bookable, for everyone (admins included). */
 export const activePlanes = () => S.planes.filter((p) => p.active && p.bookable !== false);
+/** Aircraft that can be booked now: active, bookable and not grounded by an open unserviceable defect. */
+export const flyablePlanes = () => activePlanes().filter((p) => !p.unserviceable);
+/** Why booking is closed (every aircraft is unserviceable), or '' when something can be booked. */
+export function bookingClosed() {
+  const all = activePlanes();
+  if (!all.length || all.some((p) => !p.unserviceable)) return '';
+  return `${all.map((p) => p.registration).join(', ')} ${all.length === 1 ? 'is' : 'are'} unserviceable: no bookings until the defect is fixed.`;
+}
 /** The aircraft an admin marked as the default, if it can be booked. */
 export const defaultPlaneId = () => S.planes.find((p) => p.isDefault && p.active && p.bookable !== false)?.id ?? '';
 /**
@@ -163,7 +171,10 @@ export function modal({ title, body, actions = [], onClose, wide = false }) {
     return b;
   });
   control.buttons = buttons;
-  dlg.append(h('div', 'dlg-head', h('h2', { text: title })), h('div', 'dlg-body', body, err), foot);
+  // On phones the title takes the focus when the dialog opens. Otherwise the browser focuses the first field, which
+  // opens a list's picker or the keyboard before anything has been tapped.
+  const phone = isPhone();
+  dlg.append(h('div', 'dlg-head', h('h2', { text: title, tabindex: phone ? '-1' : null, autofocus: phone })), h('div', 'dlg-body', body, err), foot);
   dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); });
   document.body.append(dlg);
   dlg.showModal();

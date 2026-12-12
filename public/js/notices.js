@@ -1,8 +1,9 @@
-import { S, api, app, cancelAction, confirmDialog, form, h, isAdmin, modal, planeReg, toast, todayISO } from './common.js';
+import { S, api, app, bookingClosed, cancelAction, confirmDialog, form, h, isAdmin, isPhone, modal, planeReg, toast, todayISO } from './common.js';
 import { richEditor, richText, richView } from './rich.js';
+import { defectRows, defectTable, reportButton } from './defects.js';
 
 /*
- * The notice board: the first page after signing in. Everyone reads the notices showing today, pinned ones first.
+ * Home (the notice board): the first page after signing in. Everyone reads the notices showing today, pinned ones first.
  * Administrators manage every notice (past, current and scheduled) on "Manage notices".
  */
 const PER_PAGE = [5, 10, 20, 50];
@@ -92,31 +93,77 @@ const SEVERITY = { unserviceable: ['bad', 'Unserviceable'], restricted: ['warn',
 export function defectBanners(planeId) {
   return (S.defectWarnings ?? []).filter((w) => !planeId || w.planeId === planeId).map((w) => h('a', { class: 'banner defect-banner' + (w.severity === 'unserviceable' ? ' bad' : ''), href: '#/defects/' + w.id },
     h('b', null, planeReg(w.planeId)),
-    `${w.severity === 'unserviceable' ? 'Unserviceable: do not fly' : 'Flyable with restrictions'}. ${w.title}`));
+    `${w.severity === 'unserviceable' ? 'Unserviceable: do not fly. Bookings are closed until it is fixed' : 'Flyable with restrictions'}. ${w.title}`));
 }
 
-function noticeCard(n) {
-  return h('article', { class: 'panel notice' + (n.pinned ? ' pinned' : '') },
-    h('header', 'notice-head',
-      h('h2', null, n.title),
-      n.pinned && h('span', { class: 'pill credit', title: 'Pinned to the top' }, '📌 Pinned')),
-    h('p', 'note notice-meta', [n.author && `${n.author} · `, `from ${dmy(n.activeFrom)}`, n.activeTo && ` until ${dmy(n.activeTo)}`].filter(Boolean).join('')),
+/** What was opened or closed on Home, so the automatic refresh does not undo it. */
+const userOpen = new Map(); // notice id (or 'otherDefects') -> open
+const remember = (key) => (e) => userOpen.set(key, e.currentTarget.open);
+
+/** A notice. Open, or collapsed to its title line (click to open). */
+function noticeCard(n, open = true) {
+  const meta = [n.author && `${n.author} · `, `from ${dmy(n.activeFrom)}`, n.activeTo && ` until ${dmy(n.activeTo)}`].filter(Boolean).join('');
+  return h('details', { class: 'panel notice' + (n.pinned ? ' pinned' : ''), open: userOpen.get(n.id) ?? open, ontoggle: remember(n.id) },
+    h('summary', null,
+      h('span', 'notice-head',
+        h('h2', null, n.title),
+        n.pinned && h('span', { class: 'pill credit', title: 'Pinned to the top' }, '📌 Pinned')),
+      h('span', 'note notice-meta', meta)),
     n.body ? richView(n.body, 'notice-body', { media: true }) : null);
 }
 
+/** One red banner when there are open defects; it opens the Defects page. */
+function defectAlert(open) {
+  const n = (sev) => open.filter((d) => d.severity === sev).length;
+  const counts = [['unserviceable', 'unserviceable'], ['restricted', 'restricted'], ['minor', 'minor']].map(([k, l]) => n(k) && `${n(k)} ${l}`).filter(Boolean).join(' · ');
+  const grounded = [...new Set(open.filter((d) => d.severity === 'unserviceable').map((d) => d.planeReg))];
+  return h('a', { class: 'defect-alert', href: '#/defects', 'aria-label': `${open.length} open ${open.length === 1 ? 'defect' : 'defects'}: ${counts}. Open the Defects page.` },
+    h('span', { class: 'defect-alert-icon', 'aria-hidden': 'true' }, '⚠'),
+    h('span', 'defect-alert-text',
+      h('b', null, `${open.length} open ${open.length === 1 ? 'defect' : 'defects'}`),
+      h('span', null, counts),
+      grounded.length > 0 && h('span', 'defect-alert-grounded', `${grounded.join(', ')} unserviceable: do not fly`)),
+    h('span', 'defect-alert-go', 'View defects ›'));
+}
+
+const SEV_ORDER = { unserviceable: 0, restricted: 1, minor: 2 };
+const HOME_DEFECTS = 10;
+
+/** Home: the first page after signing in. Warnings, the notices showing today (pinned first), then the open defects. */
 export async function render(view) {
-  const res = await loadPage('board', '/api/notices');
+  const [res, { defects }] = await Promise.all([loadPage('board', '/api/notices'), api('/api/defects')]);
   const { notices } = res;
   markSeen([...notices, ...(S.activeNotices ?? [])]);
   document.querySelector('#nav a[href="#/notices"] .badge')?.remove();
-  const warn = defectBanners();
+  // Open defects, worst first, then the newest.
+  const open = defects.filter((d) => !d.closed)
+    .sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9) || b.reportedAt.localeCompare(a.reportedAt));
+  // Unserviceable defects are always in view; restricted and minor ones are collapsed under them.
+  const grounded = open.filter((d) => d.severity === 'unserviceable');
+  const others = open.filter((d) => d.severity !== 'unserviceable');
+  const restricted = others.filter((d) => d.severity === 'restricted').length;
+  const minor = others.length - restricted;
   view.append(h('div', 'wrap',
-    h('header', 'page-head', h('h1', null, 'Notice board'),
-      isAdmin() && h('a', { class: 'btn', href: '#/noticeadmin' }, 'Manage notices')),
-    warn.length ? h('div', 'notice-warnings', warn) : null,
-    notices.length ? [h('div', 'notice-list', notices.map(noticeCard)), pager('board', res)]
-      : h('section', 'panel', h('p', { class: 'note' }, 'No notices at the moment.'),
-        h('div', 'bar', h('a', { class: 'btn', href: '#/calendar' }, 'Book the aircraft'), h('a', { class: 'btn', href: '#/log' }, 'Flight log'), h('a', { class: 'btn', href: '#/defects' }, 'Defects')))));
+    h('header', 'page-head', h('h1', null, 'Home'),
+      h('div', 'bar', bookingClosed() ? h('button', { class: 'btn', type: 'button', disabled: true, title: bookingClosed() }, 'Booking closed') : h('a', { class: 'btn', href: '#/calendar' }, 'Book the aircraft'), isAdmin() && h('a', { class: 'btn', href: '#/noticeadmin' }, 'Manage notices'))),
+    open.length ? defectAlert(open) : null,
+    h('section', { class: 'home-section', 'aria-labelledby': 'home-notices' },
+      h('h2', { id: 'home-notices', class: 'home-h' }, 'Notices'),
+      notices.length ? [h('div', 'notice-list', notices.map((n, i) => noticeCard(n, i === 0 && res.page === 1))), pager('board', res)]
+        : h('section', 'panel', h('p', { class: 'note' }, 'No notices at the moment.'))),
+    h('section', { class: 'home-section', 'aria-labelledby': 'home-defects' },
+      h('div', 'home-h-row',
+        h('h2', { id: 'home-defects', class: 'home-h' }, 'Open defects', open.length ? h('span', 'home-count', String(open.length)) : null),
+        h('div', 'bar', h('a', { class: 'btn small', href: '#/defects' }, 'All defects'), reportButton('btn small primary'))),
+      h('section', 'panel',
+        !open.length ? h('p', { class: 'note' }, 'No open defects. Found something wrong with an aircraft? Report it before the next flight.')
+          : [
+            grounded.length ? defectTable(defectRows(grounded)) : h('p', { class: 'note' }, 'No aircraft is unserviceable.'),
+            others.length > 0 && h('details', { class: 'home-more', open: userOpen.get('otherDefects') ?? false, ontoggle: remember('otherDefects') },
+              h('summary', null, `${others.length} other open ${others.length === 1 ? 'defect' : 'defects'}`, h('span', 'note', ` (${[restricted && `${restricted} restricted`, minor && `${minor} minor`].filter(Boolean).join(', ')})`)),
+              defectTable(defectRows(others.slice(0, HOME_DEFECTS)))),
+          ],
+        others.length > HOME_DEFECTS && h('p', 'note', h('a', { href: '#/defects' }, `See all ${open.length} open defects`))))));
 }
 
 /* ---------- administrators: manage notices ---------- */
@@ -127,7 +174,7 @@ function noticeDialog(n) {
     { key: 'title', label: 'Title', value: n?.title ?? '', span: 4, placeholder: 'e.g. Runway 07/25 closed for resurfacing' },
     { key: 'activeFrom', label: 'Active from', type: 'date', value: n?.activeFrom ?? todayISO(), span: 2 },
     { key: 'activeTo', label: 'Active to', type: 'date', value: n?.activeTo ?? '', span: 2, hint: 'Leave blank to keep it up until you remove it.' },
-    { key: 'pinned', label: 'Pin to the top of the notice board', type: 'checkbox', value: n?.pinned ?? false, span: 4 },
+    { key: 'pinned', label: 'Pin to the top of the Home page', type: 'checkbox', value: n?.pinned ?? false, span: 4 },
   ]);
   f.inputs.title.maxLength = 150;
   const ed = richEditor(n?.body ?? '', { label: 'Notice', placeholder: 'Write the notice…', rows: 10, media: true, upload: uploadMedia });
@@ -141,9 +188,9 @@ function noticeDialog(n) {
       await app.rerender();
     },
   }];
-  if (n) actions.unshift({ label: 'Delete', kind: 'danger spacer', onClick: () => { confirmDialog('Delete this notice?', `"${n.title}" will be removed from the notice board. This cannot be undone.`, 'Delete', async () => { await api('/api/admin/notices/' + n.id, 'DELETE'); toast('Notice deleted.'); await app.rerender(); }); } });
+  if (n) actions.unshift({ label: 'Delete', kind: 'danger spacer', onClick: () => { confirmDialog('Delete this notice?', `"${n.title}" will be removed from the Home page. This cannot be undone.`, 'Delete', async () => { await api('/api/admin/notices/' + n.id, 'DELETE'); toast('Notice deleted.'); await app.rerender(); }); } });
   modal({ title: n ? 'Edit notice' : 'Add a notice', wide: true, body: h('div', 'stack', f.el, h('div', 'field', h('label', null, 'Notice'), ed.el)), actions });
-  setTimeout(() => (n ? ed.focus() : f.inputs.title.focus()), 0);
+  if (!isPhone()) setTimeout(() => (n ? ed.focus() : f.inputs.title.focus()), 0); // on a phone, no keyboard until a field is tapped
 }
 
 export async function renderAdmin(view) {
@@ -161,9 +208,9 @@ export async function renderAdmin(view) {
   });
   view.append(h('div', 'wrap',
     h('header', 'page-head', h('h1', null, 'Manage notices'),
-      h('div', 'bar', h('a', { class: 'btn', href: '#/notices' }, 'View the board'), h('button', { class: 'btn primary', type: 'button', onclick: () => noticeDialog(null) }, 'Add a notice'))),
+      h('div', 'bar', h('a', { class: 'btn', href: '#/notices' }, 'View the home page'), h('button', { class: 'btn primary', type: 'button', onclick: () => noticeDialog(null) }, 'Add a notice'))),
     h('section', 'panel',
-      h('p', { class: 'note' }, 'Everyone sees the notices that are showing today, pinned ones first, on the notice board, the first page after signing in. A notice shows from its "active from" date to its "active to" date (no end when blank). Add photos and videos with the Photo / video button; click one to choose its size.'),
+      h('p', { class: 'note' }, 'Everyone sees the notices that are showing today, pinned ones first, on the Home page, the first page after signing in. A notice shows from its "active from" date to its "active to" date (no end when blank). Add photos and videos with the Photo / video button; click one to choose its size.'),
       rows.length
         ? h('div', 'scroll', h('table', 'noticeTable', h('thead', null, h('tr', null, ['Notice', 'Status', 'Active from', 'Active to', 'Last changed', ''].map((t) => h('th', null, t)))), h('tbody', null, rows)), pager('admin', res))
         : h('p', { class: 'note' }, 'No notices yet. Add one for news, airfield changes, NOTAMs or club events.'))));
