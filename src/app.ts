@@ -104,7 +104,10 @@ export function createApp(ctx: Ctx): Hono<Env> {
     if (e instanceof ValidationError) return c.json({ error: e.message }, 400);
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 409);
     if (e instanceof MailError) return c.json({ error: e.message }, 422);
-    if (e instanceof OpenSkyError) return c.json({ error: e.message }, e.status as 422);
+    if (e instanceof OpenSkyError) {
+      if (e.status >= 424) console.warn(`OpenSky: ${c.req.method} ${c.req.path}: ${e.message}`); // outside trouble, for the app log
+      return c.json({ error: e.message }, e.status as 422);
+    }
     if (e instanceof SyncBusy) return c.json({ error: e.message }, 409);
     console.error(e);
     return c.json({ error: 'Something went wrong.' }, 500);

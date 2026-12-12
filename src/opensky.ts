@@ -13,7 +13,11 @@ export const HEXDB_URL = 'https://hexdb.io';
 
 export class OpenSkyError extends Error {
   status: number;
-  constructor(message: string, status = 502) { super(message); this.status = status; }
+  /**
+   * Defaults to 424 (Failed Dependency) when OpenSky or hexdb.io failed. Not 502: reverse proxies such as Cloudflare
+   * or Nginx Proxy Manager swap a 502 for their own error page, and the message saying what went wrong is lost.
+   */
+  constructor(message: string, status = 424) { super(message); this.status = status; }
 }
 
 export interface OpenSkyFlight {
@@ -164,9 +168,13 @@ export class OpenSky {
 
   private async get(url: string, init: RequestInit = {}, what = 'OpenSky'): Promise<Response> {
     try {
-      return await this.fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
+      // 15 s each, so a lookup that needs three calls (sign-in, hexdb.io, flights) ends before a proxy's usual 60 s.
+      return await this.fetch(url, { ...init, signal: AbortSignal.timeout(15000) });
     } catch (e: any) {
-      throw new OpenSkyError(`Could not reach ${what}: ${e?.name === 'TimeoutError' ? 'it took too long to answer' : e?.message ?? 'network error'}.`);
+      // Node says only "fetch failed"; the reason (DNS, refused, connect timeout, TLS) is in the cause.
+      const cause = e?.cause ? [e.cause.code, e.cause.message].filter(Boolean).join(' ') : '';
+      const why = e?.name === 'TimeoutError' ? 'no answer within 15 seconds' : [e?.message ?? 'network error', cause && `(${cause})`].filter(Boolean).join(' ');
+      throw new OpenSkyError(`Could not reach ${what}: ${why}.`);
     }
   }
 

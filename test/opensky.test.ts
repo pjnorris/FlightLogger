@@ -209,3 +209,16 @@ test('credits: running out says when to try again', async () => {
   assert.equal(waitText(2700), '45 min');
   assert.equal(waitText(7200), '2 h');
 });
+
+test('an unreachable OpenSky is a 424 that says why, so a reverse proxy does not swap it for its own 502 page', async () => {
+  const store = new Store(':memory:');
+  const fetchFn = (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ETIMEDOUT 1.2.3.4:443'), { code: 'ETIMEDOUT' }) }); }) as typeof fetch;
+  const sky = new OpenSky(store, 'secret', fetchFn);
+  sky.save({ clientId: 'id', clientSecret: 'x' });
+  await assert.rejects(sky.flights('abc123', '2026-12-11'), (e: any) => {
+    assert.ok(e instanceof OpenSkyError);
+    assert.equal(e.status, 424);
+    assert.match(e.message, /Could not reach the OpenSky sign-in server: fetch failed \(ETIMEDOUT connect ETIMEDOUT 1\.2\.3\.4:443\)/);
+    return true;
+  });
+});
