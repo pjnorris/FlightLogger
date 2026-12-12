@@ -592,3 +592,90 @@ legend .sunInfo{display:inline-flex;gap:14px;margin-left:14px;font-size:12px;fon
 .route-cursor{stroke:var(--ink);stroke-width:1;stroke-dasharray:3 3}
 .leaflet-container{font-family:var(--body)}
 .route-whole{position:absolute;bottom:28px;right:10px;z-index:500;background:var(--surface);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+
+/* ---------- rich text (notice board, defects) ---------- */
+.rich{line-height:1.55;overflow-wrap:anywhere}
+.rich>:first-child{margin-top:0}
+.rich>:last-child{margin-bottom:0}
+.rich p{margin:0 0 .7em}
+.rich h2{font-family:var(--display);font-size:20px;margin:1em 0 .4em}
+.rich h3{font-size:16px;margin:1em 0 .4em}
+.rich h4{font-size:14px;margin:1em 0 .3em}
+.rich ul,.rich ol{margin:0 0 .7em;padding-left:1.4em}
+.rich li{margin:.15em 0}
+.rich blockquote{margin:0 0 .7em;padding:4px 12px;border-left:3px solid var(--accent);color:var(--muted)}
+.rich hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+.rich a{color:var(--accent)}
+.rich pre,.rich code{font-family:var(--mono);font-size:13px}
+.rich pre{background:var(--tint);padding:8px 10px;border-radius:8px;overflow-x:auto;white-space:pre-wrap}
+.rte{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.rte:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 25%,transparent)}
+.rte-bar{display:flex;flex-wrap:wrap;gap:2px;padding:4px;border-bottom:1px solid var(--line);background:var(--tint)}
+.rte-btn{min-width:34px;height:32px;padding:0 6px;border:1px solid transparent;border-radius:6px;background:none;color:var(--ink);font:600 14px var(--body);cursor:pointer}
+.rte-btn:hover{border-color:var(--line);background:var(--surface)}
+.rte-btn.on{background:var(--accent);color:var(--on-accent)}
+.rte-btn.rte-italic{font-style:italic}
+.rte-btn.rte-underline{text-decoration:underline}
+.rte-btn.rte-strikeThrough{text-decoration:line-through}
+.rte-sep{width:1px;margin:4px 3px;background:var(--line)}
+.rte-area{position:relative;padding:10px 12px;outline:none;max-height:55vh;overflow-y:auto;cursor:text}
+/* The placeholder sits over the empty paragraph, centred in the box. */
+.rte-area.rte-empty::before{content:attr(data-placeholder);color:var(--muted);pointer-events:none;position:absolute;top:10px;left:12px;right:12px;text-align:center}
+.rte-area.rte-empty:focus::before{content:none} /* gone as soon as you click in */
+/* Photos and videos in notices, at the size chosen in the editor */
+.rich img[data-size],.rich video[data-size]{display:block;margin:10px auto;max-width:100%;height:auto;border-radius:8px;background:var(--surface)}
+.rich [data-size="s"]{width:33%}
+.rich [data-size="m"]{width:50%}
+.rich [data-size="l"]{width:75%}
+.rich [data-size="full"]{width:100%}
+.rich p:has(> img[data-size]),.rich p:has(> video[data-size]){margin:0}
+.rte-area img,.rte-area video{cursor:pointer}
+.rte-area .rte-picked{outline:3px solid var(--accent);outline-offset:2px}
+.rte-media{width:auto;padding:0 10px}
+.rte-mediabar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--surface)}
+.rte-mediabar[hidden]{display:none}
+.rte-mediabar-label{font-size:13px;color:var(--muted);margin-right:4px}
+.rte-mediabar .danger{margin-left:auto;color:var(--bad, #b3261e)}
+.rte-status{min-height:1.2em;padding:4px 10px;font-size:13px;color:var(--muted)}
+.rte-status:empty{display:none}
+/* Pages of notices */
+.pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:12px}
+.pager-pages{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.pager-gap{padding:0 4px;color:var(--muted)}
+.pager select{width:auto}
+.rte-area a{pointer-events:auto}
+
+/* ---------- notice board ---------- */
+.notice-list{display:flex;flex-direction:column;gap:14px}
+.notice{margin:0}
+.notice.pinned{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent)}
+.notice-head{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}
+.notice-head h2{margin:0;font-family:var(--display);font-size:22px;text-transform:none;letter-spacing:0;color:var(--ink)}
+.notice-head .pill{margin-top:4px;white-space:nowrap}
+.notice-meta{margin:4px 0 10px}
+.notice-warnings{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+a.banner{color:inherit;text-decoration:none}
+a.banner:hover{border-width:2px;padding:9px 13px}
+.noticeTable td{vertical-align:top}
+.notice-title-cell .note{margin-top:2px;max-width:50ch}
+tr.clickable{cursor:pointer}
+tr.clickable:hover td{background:var(--tint)}
+tr.clickable:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* ---------- defects ---------- */
+.defect-filters{margin-bottom:10px}
+.defectTable td{vertical-align:top}
+.defectTable .pill{margin-top:0;white-space:nowrap}
+.defectTable tr.closed td{color:var(--muted)}
+.defectTable td.nowrap,.nowrap{white-space:nowrap}
+.defect-detail .facts{margin-top:0}
+.defect-desc{padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.defect-done{padding:10px 12px;border:1px solid var(--ok);border-radius:10px}
+.defect-done p{margin:4px 0 0}
+.defect-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.defect-log-item{padding:8px 10px;border-left:3px solid var(--line)}
+.defect-log-item.comment{border-left-color:var(--accent);background:var(--tint);border-radius:0 8px 8px 0}
+.defect-log-item.status{color:var(--muted);font-size:14px}
+.defect-log-item .btn{margin-top:6px}
+.defect-detail textarea{width:100%}
+.nav a .badge{margin-left:6px}

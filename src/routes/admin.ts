@@ -212,7 +212,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
   app.delete('/api/admin/planes/:id', (c) => {
     const id = c.req.param('id');
     if (!store.getPlane(id)) return c.json({ error: 'Aircraft not found.' }, 404);
-    if (store.planeInUse(id)) return c.json({ error: 'This aircraft has flights or bookings, so it cannot be deleted. Mark it inactive instead.' }, 409);
+    if (store.planeInUse(id)) return c.json({ error: 'This aircraft has flights, bookings or defects, so it cannot be deleted. Mark it inactive instead.' }, 409);
     store.deletePlane(id);
     return c.json({ ok: true });
   });

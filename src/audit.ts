@@ -4,7 +4,7 @@ import { clientKey, type Ctx, type Env } from './ctx.ts';
 /** What the audit log page offers to filter on: the part of an action before the first dot. */
 export const AUDIT_CATEGORIES: Record<string, string> = {
   auth: 'Sign in and out', flight: 'Flights', calendar: 'Calendar', user: 'People', aircraft: 'Aircraft',
-  settings: 'Settings', logten: 'LogTen', data: 'Exports, imports, backups', feedback: 'Feedback', account: 'Own account',
+  settings: 'Settings', logten: 'LogTen', data: 'Exports, imports, backups', feedback: 'Feedback', account: 'Own account', notice: 'Notice board', defect: 'Defects',
 };
 
 /** Record one event. Never throws: a problem with the log must not break what the person was doing. */
@@ -36,6 +36,9 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
     if (path.includes('/admin/planes/')) return reg(id);
     if (path.includes('/admin/maintenance/')) return store.getMaintenance(id)?.title ?? '';
     if (path.includes('/admin/blocks/')) { const b = store.getBlock(id); return b ? `${reg(b.planeId)} ${nice(b.start)} to ${nice(b.end)}` : ''; }
+    if (path.includes('/admin/notices/')) return store.getNotice(id)?.title ?? '';
+    if (path.includes('/defects/comments/')) { const cm = store.getDefectComment(id); const d = cm && store.getDefect(cm.defectId); return d ? `${reg(d.planeId)}: ${d.title}` : ''; }
+    if (path.includes('/defects/')) { const d = store.getDefect(id); return d ? `${reg(d.planeId)}: ${d.title}` : ''; }
     if (path.includes('/admin/feedback/')) { const f = store.getFeedback(id); return f ? `from ${f.userName}` : ''; }
     return '';
   };
@@ -51,8 +54,8 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
     const path0 = c.req.path;
     const id0 = c.req.path.split('/').pop() ?? '';
     // For paths like /api/admin/users/:id/invite the id is the second-to-last segment.
-    const idGuess = /\/(invite|acknowledge|services|maintenance|blocks)$/.test(path0) ? path0.split('/').slice(-2)[0]! : id0;
-    const was = isWrite && method !== 'POST' || /\/(invite|acknowledge)$/.test(path0) ? before(path0, idGuess) : '';
+    const idGuess = /\/(invite|acknowledge|services|maintenance|blocks|comments)$/.test(path0) ? path0.split('/').slice(-2)[0]! : id0;
+    const was = isWrite && method !== 'POST' || /\/(invite|acknowledge|comments)$/.test(path0) ? before(path0, idGuess) : '';
     await next();
     if (c.res.status >= 400) return;
 
@@ -87,6 +90,15 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
       case 'PUT /api/admin/feedback/:id': action = 'feedback.update'; detail = was; break;
       case 'POST /api/admin/feedback/:id/acknowledge': action = 'feedback.acknowledge'; detail = `${was}${body?.acknowledged === false ? ' (marked new again)' : ''}`; break;
       case 'DELETE /api/admin/feedback/:id': action = 'feedback.delete'; detail = was; break;
+      case 'POST /api/admin/notices': action = 'notice.create'; detail = String(res?.notice?.title ?? ''); target = res?.notice?.id ?? ''; break;
+      case 'PUT /api/admin/notices/:id': action = 'notice.update'; detail = String(res?.notice?.title ?? was); break;
+      case 'POST /api/admin/notices/media': action = 'notice.media'; detail = `Uploaded ${String(res?.media?.kind ?? 'a file')} ${String(res?.media?.name ?? '')} (${Math.round((res?.media?.size ?? 0) / 1024)} KB)`; target = res?.media?.id ?? ''; break;
+      case 'DELETE /api/admin/notices/:id': action = 'notice.delete'; detail = was; break;
+      case 'POST /api/defects': action = 'defect.create'; detail = `${reg(res?.defect?.planeId)}: ${String(res?.defect?.title ?? '')} (${String(res?.defect?.severity ?? '')})`; target = res?.defect?.id ?? ''; break;
+      case 'PUT /api/defects/:id': action = 'defect.update'; detail = `${reg(res?.defect?.planeId)}: ${String(res?.defect?.title ?? '')}, status ${String(res?.defect?.status ?? '')}`; break;
+      case 'DELETE /api/defects/:id': action = 'defect.delete'; detail = was; break;
+      case 'POST /api/defects/:id/comments': action = 'defect.comment'; detail = was; target = idGuess; break;
+      case 'DELETE /api/defects/comments/:id': action = 'defect.comment-delete'; detail = was; break;
       case 'POST /api/admin/planes': action = 'aircraft.create'; detail = String(res?.plane?.registration ?? body?.registration ?? ''); target = res?.plane?.id ?? ''; break;
       case 'PUT /api/admin/planes/:id': action = 'aircraft.update'; detail = was; break;
       case 'DELETE /api/admin/planes/:id': action = 'aircraft.delete'; detail = was; break;

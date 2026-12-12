@@ -14,7 +14,7 @@ function setup() {
 
 test('migration creates the default aircraft from the old global settings', () => {
   const { plane } = setup();
-  assert.equal(plane.registration, 'G-ABCD');
+  assert.equal(plane.registration, 'G-AAAA');
   assert.deepEqual([plane.ratePence, plane.landingPence, plane.home], [18000, 2400, 'EGLK']);
 });
 

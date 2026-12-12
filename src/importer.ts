@@ -1,4 +1,4 @@
-/* CSV import: accepts this app's own export, the sheet's CSV download, and the seed format. */
+/* CSV import: accepts this app's own export, the sheet's CSV download, and a plain CSV with date, from, to, off, on, takeoff, landing, start, end columns. */
 import { CAPACITIES, parsePence, parseTenths, type Flight } from './calc.ts';
 
 export function parseCsv(text: string): string[][] {
@@ -78,7 +78,7 @@ export function importFlights(text: string, defaultHome = ''): { rows: ImportRow
   const cols: Record<string, number> = {};
   table[0]!.forEach((h, i) => { const k = ALIASES[norm(h)]; if (k && !(k in cols)) cols[k] = i; });
   for (const need of ['date', 'from', 'to', 'start', 'end']) {
-    if (!(need in cols)) return { rows: [], problem: `Missing a "${need}" column. Expected the app's export, the sheet's CSV, or the seed format.` };
+    if (!(need in cols)) return { rows: [], problem: `Missing a "${need}" column. Expected the app's export, the sheet's CSV, or a plain CSV with date, from, to, off, on, start and end columns.` };
   }
   const rows: ImportRow[] = [];
   table.slice(1).forEach((r, i) => {

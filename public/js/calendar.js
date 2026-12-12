@@ -1,3 +1,4 @@
+import { defectBanners } from './notices.js';
 import { sortFlights } from '/calc.js';
 import { dayLine } from './dayline.js';
 import {
@@ -172,6 +173,7 @@ export async function render(view) {
         month !== monthNow() && h('button', { class: 'btn small', type: 'button', onclick: () => { month = monthNow(); app.rerender(); } }, 'This month')),
       h('span', 'grow'), planeSel, pilotSel),
     warnings.map((w) => h('div', { class: 'banner' + (w.bad ? ' bad' : '') }, h('b', null, planeReg(planeId)), w.text)),
+    defectBanners(planeId),
     grid, phone && agenda,
     h('div', 'legend', h('span', null, h('i'), 'Booked'), h('span', null, h('i', 'mine'), 'Your booking'), h('span', null, h('i', 'maint'), 'Maintenance'), h('span', null, h('i', 'block'), 'Aircraft unavailable'),
       h('span', null, 'The bar in each day is its 24 hours: coloured is taken, grey is free.'), h('span', null, isPhone() ? 'Tap a day to see it, then book it.' : 'Click a day to book it, or a booking to see or change it.'))));

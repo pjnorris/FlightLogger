@@ -4,6 +4,8 @@ Tracks the cost of hiring a club aircraft: flights, tacho-based charges, landing
 
 ## What it does
 
+* **Notice board**: the first page after signing in (and whenever the app opens without a page in the address). Everyone reads the notices showing today, pinned ones first. Administrators manage them under *Manage notices*. See [Notice board](#notice-board).
+* **Defects**: pilots report aircraft defects; administrators work them through to rectified. See [Aircraft defects](#aircraft-defects).
 * **Flight log**: one month at a time, with month navigation, an aircraft filter and a pilot filter.
 * **Calendar**: book the aircraft. A new booking opens at the first free time on that day, not on top of an existing one. Everyone sees every booking and who made it. You edit your own; admins edit anyone's. Clashes and unavailable periods are refused.
 * **Settings** (admins): users, aircraft (maintenance and unavailable dates), email (SMTP), import and export, backups, general.
@@ -16,6 +18,8 @@ Tracks the cost of hiring a club aircraft: flights, tacho-based charges, landing
 | Flight log | Everyone's flights: date, times, from, to, tacho readings, pilot, aircraft. **No costs, rates, payments or balances** (the server never sends them) | Everything, including per-pilot running balances. Starts on your own flights; switch to all pilots or one pilot |
 | Add or edit flights | Their own only (aircraft, pilot, rates and payments are not theirs to set) | Any flight, rates and payments included |
 | Calendar | See all bookings and who made them; create, change and cancel their own | Same, for anyone's, and book on someone's behalf |
+| Notice board | Read the notices showing today | Same, and add, edit, pin, schedule and delete notices (*Manage notices*) |
+| Defects | See defects on the aircraft they can book (and all their own reports), with comments; report defects; correct their own while open. Cannot delete, comment or set the status | Everything: edit any defect, set the status, record the rectification, comment, delete |
 | Settings | None | All of it |
 
 Each pilot has their own running balance (brought forward, paid, balance), because each pays for their own flying. The money side lives under the administrator.
@@ -46,10 +50,9 @@ Each pilot has their own running balance (brought forward, paid, balance), becau
 ```bash
 cp .env.example .env        # set ADMIN_EMAIL and ADMIN_PASSWORD
 docker compose up -d --build
-docker compose exec app node dist/seed.js       # optional: load the 8 flights from the sheet
 ```
 
-Open `http://<server>:3000` and sign in as the administrator. Health check: `GET /healthz`. Migrations run on start. Existing data is carried over: current flights go to the first administrator and the old global rates become the first aircraft, G-ABCD.
+Open `http://<server>:3000` and sign in as the administrator. Health check: `GET /healthz`. Migrations run on start. Existing data is carried over: current flights go to the first administrator and the old global rates become the first aircraft, registered as G-AAAA until you change it in Settings, Aircraft.
 
 ### Unraid
 
@@ -94,7 +97,7 @@ Most settings are in the app. Environment variables are for what must exist befo
 
 ## Phone layout
 
-Screens up to 760 pixels wide (iPhones and the like) get their own layout from `public/mobile.css`, linked with a media query so computers never load it. Slim top bar (the logo opens About, a Feedback button sits at the top right), a bottom tab bar (Flight log, Calendar, More) and a More sheet for the rest of the menu. Tables become cards (`labelTables()` in `app.js` copies each column heading onto its cells as `data-label`). The calendar is a month overview, and tapping a day lists it underneath with a Book this day button. Dialogs and the date and time picker are bottom sheets. In the booking dialog, From and To sit side by side. It also lists the day's bookings as text (the timeline is desktop only), and the suggested time skips them, moving to the next free day if needed. Fields are 16px so iOS does not zoom, and the layout respects the notch and home bar (`viewport-fit=cover`). Change phone styling there; leave `styles.css` for the desktop.
+Screens up to 760 pixels wide (iPhones and the like) get their own layout from `public/mobile.css`, linked with a media query so computers never load it. Slim top bar (the logo opens About, a Feedback button sits at the top right), a bottom tab bar (Notices, Flight log, Calendar, More) and a More sheet for the rest of the menu. Tables become cards (`labelTables()` in `app.js` copies each column heading onto its cells as `data-label`). The calendar is a month overview, and tapping a day lists it underneath with a Book this day button. Dialogs and the date and time picker are bottom sheets. In the booking dialog, From and To sit side by side. It also lists the day's bookings as text (the timeline is desktop only), and the suggested time skips them, moving to the next free day if needed. Fields are 16px so iOS does not zoom, and the layout respects the notch and home bar (`viewport-fit=cover`). Change phone styling there; leave `styles.css` for the desktop.
 
 ## Release notes
 
@@ -150,6 +153,34 @@ Pilots can send their own flights to LogTen Pro X (Mac or iPhone) with **Send to
 
 Mapping (checked on the Mac app): Out = off blocks, Off = take off, On = landing, In = on blocks, sent exactly as recorded (flight times are UTC); total time = block time, and the flight type (PIC, Dual received, Dual given, SIC or PIC under supervision, chosen on each flight) decides whether that time goes to PIC, Dual received, Dual given (also PIC), SIC or P1US; air time; tacho start and end; aircraft registration its ICAO type code and its class, e.g. Single-Engine Land (Settings, Aircraft, "ICAO type code" and "Aircraft class"), plus make and model; engine type is available to map to a field of your own; passengers; day and night take-offs and landings (recorded on each flight); remarks "Imported from Flight Log". Maintenance flights are never sent. Not sent yet: crew or instructor, deleted flights (remove them in LogTen by hand).
 
+## Notice board
+
+Administrators add notices under **Manage notices**: a title, the text (a rich text editor: headings, bold, italic, underline, strikethrough, bulleted and numbered lists, quotes, links, dividing lines, undo), an **active from** date, an optional **active to** date (blank: no end) and **pin to the top**. The list there shows every notice with its state: *Showing*, *Scheduled* (starts later) or *Ended*.
+
+**Photos and videos**: the editor's *Photo / video* button (or dropping files on the text) uploads them to `POST /api/admin/notices/media` and puts each on its own line where the cursor is. Click one in the editor to choose its size, *Small*, *Medium* (the default), *Large* or *Full width* (a third, half, three quarters or all of the width; larger on phones), or to remove it. Photos: PNG, JPEG, GIF or WebP up to 10 MB, scaled to 2000 px before sending. Videos: MP4, MOV or WebM up to 100 MB, sent as they are (they play in the page with the browser's controls, so H.264 MP4 is the safest choice). The type is checked from the file's bytes. Files are stored in the database (`notice_media`), so backups grow with them; a file removed from a notice, or uploaded and never saved, is deleted when the notice is saved or after a day. `GET /api/notices/media/:id` serves a file only to administrators or, for others, while its notice is showing; it supports range requests so videos can seek. A reverse proxy in front of the app must allow 100 MB request bodies for video uploads (nginx: `client_max_body_size 100m;`).
+
+Everyone sees the notices showing today on the **Notice board** (`GET /api/notices`), pinned first, then the newest, 10 to a page (choose 5, 10, 20 or 50; the choice is remembered in the browser). *Manage notices* pages the same way, 20 to a page. Both API lists take `?page=&per=` and return `total`, `page`, `pages` and `per`. It is the start page: the address `/` (where sign-in lands) opens it, and it is the first tab on phones. A badge on the menu counts notices added or changed since this browser last opened the board. Open defects that make an aircraft unserviceable or restricted are shown above the notices, and on the calendar for that aircraft.
+
+Rich text is cleaned on the server (`src/richtext.ts`) before it is stored: it is rebuilt from an allowlist of formatting tags, with no attributes except link addresses, which must be `http`, `https` or `mailto`, and, in notices, photos and videos whose address is one of the app's own uploads (with their size). Everything else is dropped and text is escaped, so one person's text cannot run script in another's browser. The browser cleans it again before showing it (`public/js/rich.js`), and the page's content security policy allows no inline script. The editor is built in (the browser's own editing commands), so no outside library is loaded. Tables: `notices`, `notice_media`.
+
+## Aircraft defects
+
+The **Defects** page lists defects with when each was found, the aircraft, the title (with counts of photos and comments), severity, status and who reported it. Filters: open (the default), closed, reported by me, all, and the aircraft.
+
+A report records what a tech log entry would:
+
+* the aircraft, when it was found (date and time) and who reported it (from the account);
+* a title and a rich text description, and up to 6 photos (PNG, JPEG, GIF or WebP, checked from their bytes; phone photos are scaled to 1600 px before sending);
+* **severity**: *Unserviceable: do not fly*, *Flyable with restrictions* (for example no night flying) or *Minor* (does not affect airworthiness);
+* the **part of the aircraft** (airframe, doors and seats, flight controls, landing gear and brakes, engine, propeller, fuel, electrical, radios and navigation, instruments and pitot-static, cabin, safety equipment, documents and placards, other) and **when it was found** (pre-flight, start or taxi, in flight, after flight, maintenance);
+* the tacho reading (pre-filled from the last logged flight), where the aircraft is (blank: its home airfield) and the tech log entry reference.
+
+Pilots report defects on aircraft they can book and can correct their own reports while the defect is open. They cannot delete a defect, comment or change its status; once a defect is closed it is read only (report a new one if the problem comes back). Administrators can edit everything, add comments (everyone can read them), delete a comment or a defect, and set the **status**: *Reported*, *Acknowledged*, *Awaiting parts*, *Scheduled for repair* (with a date), *Deferred* (with a date it must be fixed by), *Rectified*, *No fault found* or *Withdrawn*. *Rectified* and *No fault found* record when (date and time), by whom (the engineer or maintenance organisation; defaults to the administrator), the work done and the certificate of release to service reference. Each status change is added to the defect's history with who made it and when. The last three statuses close a defect.
+
+When a defect is reported, the active administrators are emailed (if email is set up), with the severity, system, when it was found and a link. A menu badge counts defects still *Reported* (not yet looked at). Open unserviceable and restricted defects show as warnings on the calendar and the notice board; they do not block bookings by themselves: add an unavailable period under Settings, Aircraft if the aircraft must not be booked. An aircraft with defects cannot be deleted (mark it inactive), so its history is kept.
+
+API: `GET/POST /api/defects`, `GET/PUT/DELETE /api/defects/:id`, `POST /api/defects/:id/comments`, `DELETE /api/defects/comments/:id`, `GET /api/defects/images/:id`. Code: `src/routes/defects.ts`, `public/js/defects.js`; tables `defects`, `defect_comments`, `defect_images`. Notices and defects are in the audit log.
+
 ## Audit log
 Administrators see an **Audit log** page (left menu). The `audit_log` table records sign in and out, failed sign ins, lockouts, registrations, password resets, and every successful change made through the API (flights, bookings, unavailable periods, people, aircraft, settings, imports, backups, restores) plus CSV exports and backup downloads. A middleware (`src/audit.ts`) writes the change entries from a route table, and the sign-in events are written in `src/routes/auth.ts`. Entries hold a short sentence built from named fields, never a whole request body, so passwords, tokens and uploads cannot reach the log. Entries older than two years are removed at start-up, and restoring a backup keeps the current log. Read it at `/api/admin/audit` (JSON) or `/api/admin/audit.csv`.
 
@@ -167,7 +198,7 @@ Everyone has a **Give feedback** button at the top of the left menu. The form sh
 * Restore: Settings, Backup, Restore (or upload a backup file). It shows what is in the backup, saves the current data as a `…-before-restore.db` backup first, then replaces everything in one step with no restart. The sign-in key is kept. By hand instead: stop the container, copy a backup over `data/flightlogger.db`, delete `flightlogger.db-wal` and `-shm`, start it.
 * Export columns match the sheet, plus Aircraft, Pilot, Hourly rate and Landing fee rate. `Total` is the running figure (brought forward plus this charge), not the sheet footer's double-counted sum.
 * The export has a `Flight type` column; import reads it (a blank or unknown value means PIC, and a file without the column leaves existing flights' type alone).
-* Import accepts that export, the CSV downloaded from the sheet, or the seed format. Dates are DD/MM/YYYY or YYYY-MM-DD. Flights already present for that pilot and aircraft (same date, route and off-blocks time) are skipped, and you see a preview first.
+* Import accepts that export, the CSV downloaded from the sheet, or a plain CSV with `date,from,to,off,on,takeoff,landing,start,end` columns (optionally `landing_fee,paid_on,transferred`). Dates are DD/MM/YYYY or YYYY-MM-DD. Flights already present for that pilot and aircraft (same date, route and off-blocks time) are skipped, and you see a preview first.
 
 ## Business rules
 
@@ -189,7 +220,7 @@ All in `src/calc.ts`, used by the server, the tests and the browser (`/calc.js`)
 
 ## Tests
 
-`npm test` (Node's built-in runner). Covers the calculation module against the seed rows, the database, and the API end to end: sign-in, the invitation, registration, revoke and reset flows, the upgrade of older databases, what pilots can and cannot see, flight and booking permissions, booking clashes, unavailable periods, admin guards, SMTP secrecy, and CSV import and export.
+`npm test` (Node's built-in runner). Covers the calculation module against a set of invented flights (`test/fixtures.ts`), the database, and the API end to end: sign-in, the invitation, registration, revoke and reset flows, the upgrade of older databases, what pilots can and cannot see, flight and booking permissions, booking clashes, unavailable periods, admin guards, SMTP secrecy, and CSV import and export.
 
 ## Layout
 
@@ -202,6 +233,5 @@ src/db.ts          SQLite, migrations, all queries
 src/app.ts         Hono app assembly and static files
 src/routes/        auth.ts (public), data.ts (log, bookings, account), admin.ts (settings)
 public/            index.html, styles.css, js/ (log, calendar, settings, account), login page
-seed/seed.csv      the original eight flights
 reference/         original prototype
 ```

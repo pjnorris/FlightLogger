@@ -60,7 +60,7 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
      created_at TEXT NOT NULL
    );
    INSERT INTO planes (id, registration, description, rate_pence, landing_pence, home_icao, active, created_at)
-     SELECT 'p' || lower(hex(randomblob(8))), 'G-ABCD', '', rate_pence, landing_pence, home_icao, 1, datetime('now') FROM settings WHERE id = 1;
+     SELECT 'p' || lower(hex(randomblob(8))), 'G-AAAA', '', rate_pence, landing_pence, home_icao, 1, datetime('now') FROM settings WHERE id = 1;
    CREATE TABLE users (
      id TEXT PRIMARY KEY,
      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -261,6 +261,79 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   // The one-off "fetch from" date a run used, and whether an admin cancelled it.
   `ALTER TABLE opensky_runs ADD COLUMN from_day TEXT NOT NULL DEFAULT '';
    ALTER TABLE opensky_runs ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;`,
+  // Notice board and aircraft defects. Names are stored next to ids so they survive the person being removed.
+  `CREATE TABLE notices (
+     id TEXT PRIMARY KEY,
+     title TEXT NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     active_from TEXT NOT NULL,
+     active_to TEXT NOT NULL DEFAULT '',
+     pinned INTEGER NOT NULL DEFAULT 0,
+     created_by TEXT,
+     created_by_name TEXT NOT NULL DEFAULT '',
+     created_at TEXT NOT NULL,
+     updated_by_name TEXT NOT NULL DEFAULT '',
+     updated_at TEXT NOT NULL
+   );
+   CREATE TABLE defects (
+     id TEXT PRIMARY KEY,
+     plane_id TEXT NOT NULL REFERENCES planes(id),
+     reported_by TEXT,
+     reporter_name TEXT NOT NULL DEFAULT '',
+     reported_at TEXT NOT NULL,
+     title TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
+     category TEXT NOT NULL DEFAULT 'other',
+     severity TEXT NOT NULL DEFAULT 'minor',
+     phase TEXT NOT NULL DEFAULT '',
+     tacho_t10 INTEGER,
+     location TEXT NOT NULL DEFAULT '',
+     techlog_ref TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL DEFAULT 'reported',
+     scheduled_for TEXT NOT NULL DEFAULT '',
+     deferred_until TEXT NOT NULL DEFAULT '',
+     rectified_at TEXT NOT NULL DEFAULT '',
+     rectified_by TEXT NOT NULL DEFAULT '',
+     rectification TEXT NOT NULL DEFAULT '',
+     crs_ref TEXT NOT NULL DEFAULT '',
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     updated_by_name TEXT NOT NULL DEFAULT ''
+   );
+   CREATE INDEX defects_plane ON defects (plane_id, status);
+   CREATE TABLE defect_comments (
+     id TEXT PRIMARY KEY,
+     defect_id TEXT NOT NULL REFERENCES defects(id) ON DELETE CASCADE,
+     user_id TEXT,
+     user_name TEXT NOT NULL DEFAULT '',
+     kind TEXT NOT NULL DEFAULT 'comment',
+     body TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX defect_comments_defect ON defect_comments (defect_id);
+   CREATE TABLE defect_images (
+     id TEXT PRIMARY KEY,
+     defect_id TEXT NOT NULL REFERENCES defects(id) ON DELETE CASCADE,
+     user_id TEXT,
+     name TEXT NOT NULL,
+     mime TEXT NOT NULL,
+     size INTEGER NOT NULL,
+     data BLOB NOT NULL,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX defect_images_defect ON defect_images (defect_id);`,
+  // Photos and videos in notices. notice_id is empty between the upload and the notice being saved.
+  `CREATE TABLE notice_media (
+     id TEXT PRIMARY KEY,
+     notice_id TEXT REFERENCES notices(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     mime TEXT NOT NULL,
+     size INTEGER NOT NULL,
+     data BLOB NOT NULL,
+     created_by TEXT,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX notice_media_notice ON notice_media (notice_id);`,
 ];
 /** The schema version at which flight times became UTC. A backup older than this holds local times. */
 export const UTC_TIMES_VERSION = MIGRATIONS.indexOf(convertFlightTimesToUtc) + 1;
@@ -430,7 +503,8 @@ export class Store {
   planeInUse(id: string): boolean {
     const a = this.db.prepare('SELECT COUNT(*) AS n FROM flights WHERE plane_id = ?').get(id) as { n: number };
     const b = this.db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE plane_id = ?').get(id) as { n: number };
-    return a.n + b.n > 0;
+    const d = this.db.prepare('SELECT COUNT(*) AS n FROM defects WHERE plane_id = ?').get(id) as { n: number }; // the defect history stays with it
+    return a.n + b.n + d.n > 0;
   }
   deletePlane(id: string) { this.db.prepare('DELETE FROM planes WHERE id = ?').run(id); }
   /** The rates a plane charges today, in the shape the calculation module expects. */
@@ -651,6 +725,107 @@ export class Store {
     return r ? { mime: r.mime, data: r.data } : null;
   }
   deleteBlock(id: string) { this.db.prepare('DELETE FROM plane_blocks WHERE id = ?').run(id); }
+
+  /* ---------- notice board ---------- */
+  private noticeFrom(r: any): Notice {
+    return { id: r.id, title: r.title, body: r.body, activeFrom: r.active_from, activeTo: r.active_to, pinned: !!r.pinned,
+      createdBy: r.created_by, createdByName: r.created_by_name, createdAt: r.created_at, updatedByName: r.updated_by_name, updatedAt: r.updated_at };
+  }
+  /** Pinned first, then the newest. With `onDay`, only those showing that day (active from on or before it, to blank or on or after it). */
+  listNotices(onDay?: string): Notice[] {
+    const rows = onDay
+      ? this.db.prepare("SELECT * FROM notices WHERE active_from <= ? AND (active_to = '' OR active_to >= ?) ORDER BY pinned DESC, active_from DESC, created_at DESC").all(onDay, onDay)
+      : this.db.prepare('SELECT * FROM notices ORDER BY pinned DESC, active_from DESC, created_at DESC').all();
+    return rows.map((r) => this.noticeFrom(r));
+  }
+  getNotice(id: string): Notice | null { const r = this.db.prepare('SELECT * FROM notices WHERE id = ?').get(id); return r ? this.noticeFrom(r) : null; }
+  saveNotice(n: Notice) {
+    this.db.prepare(`INSERT INTO notices (id, title, body, active_from, active_to, pinned, created_by, created_by_name, created_at, updated_by_name, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, body=excluded.body, active_from=excluded.active_from, active_to=excluded.active_to,
+        pinned=excluded.pinned, updated_by_name=excluded.updated_by_name, updated_at=excluded.updated_at`)
+      .run(n.id, n.title, n.body, n.activeFrom, n.activeTo, n.pinned ? 1 : 0, n.createdBy, n.createdByName, n.createdAt, n.updatedByName, n.updatedAt);
+  }
+  deleteNotice(id: string) { this.db.prepare('DELETE FROM notices WHERE id = ?').run(id); } // its photos and videos go with it
+  addNoticeMedia(m: { id: string; name: string; mime: string; data: Uint8Array; createdBy: string | null }) {
+    this.db.prepare('INSERT INTO notice_media (id, notice_id, name, mime, size, data, created_by, created_at) VALUES (?,NULL,?,?,?,?,?,?)').run(m.id, m.name, m.mime, m.data.byteLength, m.data, m.createdBy, nowIso());
+  }
+  noticeMediaInfo(id: string): { id: string; noticeId: string | null; name: string; mime: string; size: number } | null {
+    const r = this.db.prepare('SELECT id, notice_id, name, mime, size FROM notice_media WHERE id = ?').get(id) as any;
+    return r ? { id: r.id, noticeId: r.notice_id, name: r.name, mime: r.mime, size: r.size } : null;
+  }
+  noticeMediaData(id: string): Uint8Array | null {
+    const r = this.db.prepare('SELECT data FROM notice_media WHERE id = ?').get(id) as any;
+    return r ? r.data : null;
+  }
+  /**
+   * After a notice is saved: the uploads its text refers to become its own (only ones not yet used by another notice),
+   * the ones it no longer refers to are deleted, and uploads never used for a day are cleared away.
+   */
+  syncNoticeMedia(noticeId: string, ids: string[]) {
+    const link = this.db.prepare('UPDATE notice_media SET notice_id = ? WHERE id = ? AND (notice_id IS NULL OR notice_id = ?)');
+    for (const id of ids) link.run(noticeId, id, noticeId);
+    const keep = new Set(ids);
+    for (const r of this.db.prepare('SELECT id FROM notice_media WHERE notice_id = ?').all(noticeId) as { id: string }[]) {
+      if (!keep.has(r.id)) this.db.prepare('DELETE FROM notice_media WHERE id = ?').run(r.id);
+    }
+    this.db.prepare('DELETE FROM notice_media WHERE notice_id IS NULL AND created_at < ?').run(new Date(Date.now() - 86400_000).toISOString());
+  }
+
+  /* ---------- aircraft defects ---------- */
+  private defectFrom(r: any): Defect {
+    return {
+      id: r.id, planeId: r.plane_id, reportedBy: r.reported_by, reporterName: r.reporter_name, reportedAt: r.reported_at,
+      title: r.title, description: r.description, category: r.category, severity: r.severity, phase: r.phase,
+      tachoT10: r.tacho_t10 ?? null, location: r.location, techlogRef: r.techlog_ref, status: r.status,
+      scheduledFor: r.scheduled_for, deferredUntil: r.deferred_until, rectifiedAt: r.rectified_at, rectifiedBy: r.rectified_by,
+      rectification: r.rectification, crsRef: r.crs_ref, createdAt: r.created_at, updatedAt: r.updated_at, updatedByName: r.updated_by_name,
+    };
+  }
+  /** Newest report first, with how many comments and photos each has. */
+  listDefects(): (Defect & { comments: number; images: number })[] {
+    return (this.db.prepare(`SELECT d.*, (SELECT COUNT(*) FROM defect_comments c WHERE c.defect_id = d.id AND c.kind = 'comment') AS n_comments,
+      (SELECT COUNT(*) FROM defect_images i WHERE i.defect_id = d.id) AS n_images FROM defects d ORDER BY d.reported_at DESC, d.created_at DESC`).all() as any[])
+      .map((r) => ({ ...this.defectFrom(r), comments: r.n_comments, images: r.n_images }));
+  }
+  getDefect(id: string): Defect | null { const r = this.db.prepare('SELECT * FROM defects WHERE id = ?').get(id); return r ? this.defectFrom(r) : null; }
+  saveDefect(d: Defect) {
+    this.db.prepare(`INSERT INTO defects (id, plane_id, reported_by, reporter_name, reported_at, title, description, category, severity, phase, tacho_t10,
+        location, techlog_ref, status, scheduled_for, deferred_until, rectified_at, rectified_by, rectification, crs_ref, created_at, updated_at, updated_by_name)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET plane_id=excluded.plane_id, reported_at=excluded.reported_at, title=excluded.title, description=excluded.description,
+        category=excluded.category, severity=excluded.severity, phase=excluded.phase, tacho_t10=excluded.tacho_t10, location=excluded.location,
+        techlog_ref=excluded.techlog_ref, status=excluded.status, scheduled_for=excluded.scheduled_for, deferred_until=excluded.deferred_until,
+        rectified_at=excluded.rectified_at, rectified_by=excluded.rectified_by, rectification=excluded.rectification, crs_ref=excluded.crs_ref,
+        updated_at=excluded.updated_at, updated_by_name=excluded.updated_by_name`)
+      .run(d.id, d.planeId, d.reportedBy, d.reporterName, d.reportedAt, d.title, d.description, d.category, d.severity, d.phase, d.tachoT10,
+        d.location, d.techlogRef, d.status, d.scheduledFor, d.deferredUntil, d.rectifiedAt, d.rectifiedBy, d.rectification, d.crsRef, d.createdAt, d.updatedAt, d.updatedByName);
+  }
+  deleteDefect(id: string) { this.db.prepare('DELETE FROM defects WHERE id = ?').run(id); } // comments and photos go with it
+  listDefectComments(defectId: string): DefectComment[] {
+    return (this.db.prepare('SELECT * FROM defect_comments WHERE defect_id = ? ORDER BY created_at, rowid').all(defectId) as any[])
+      .map((r) => ({ id: r.id, defectId: r.defect_id, userId: r.user_id, userName: r.user_name, kind: r.kind === 'status' ? 'status' : 'comment', body: r.body, createdAt: r.created_at }));
+  }
+  getDefectComment(id: string): DefectComment | null {
+    const r = this.db.prepare('SELECT * FROM defect_comments WHERE id = ?').get(id) as any;
+    return r ? { id: r.id, defectId: r.defect_id, userId: r.user_id, userName: r.user_name, kind: r.kind === 'status' ? 'status' : 'comment', body: r.body, createdAt: r.created_at } : null;
+  }
+  addDefectComment(c: DefectComment) {
+    this.db.prepare('INSERT INTO defect_comments (id, defect_id, user_id, user_name, kind, body, created_at) VALUES (?,?,?,?,?,?,?)').run(c.id, c.defectId, c.userId, c.userName, c.kind, c.body, c.createdAt);
+  }
+  deleteDefectComment(id: string) { this.db.prepare('DELETE FROM defect_comments WHERE id = ?').run(id); }
+  listDefectImages(defectId: string): DefectImage[] {
+    return (this.db.prepare('SELECT id, defect_id, user_id, name, mime, size, created_at FROM defect_images WHERE defect_id = ? ORDER BY created_at, rowid').all(defectId) as any[])
+      .map((r) => ({ id: r.id, defectId: r.defect_id, userId: r.user_id, name: r.name, mime: r.mime, size: r.size, createdAt: r.created_at }));
+  }
+  addDefectImage(defectId: string, userId: string | null, im: { id: string; name: string; mime: string; data: Uint8Array }) {
+    this.db.prepare('INSERT INTO defect_images (id, defect_id, user_id, name, mime, size, data, created_at) VALUES (?,?,?,?,?,?,?,?)').run(im.id, defectId, userId, im.name, im.mime, im.data.byteLength, im.data, nowIso());
+  }
+  getDefectImage(id: string): { defectId: string; mime: string; data: Uint8Array } | null {
+    const r = this.db.prepare('SELECT defect_id, mime, data FROM defect_images WHERE id = ?').get(id) as any;
+    return r ? { defectId: r.defect_id, mime: r.mime, data: r.data } : null;
+  }
+  deleteDefectImage(id: string) { this.db.prepare('DELETE FROM defect_images WHERE id = ?').run(id); }
 
   /* ---------- bookings ---------- */
   private bookingFrom(r: any): Booking { return { id: r.id, planeId: r.plane_id, userId: r.user_id, start: r.start_at, end: r.end_at, notes: r.notes, kind: r.kind === 'maintenance' ? 'maintenance' : 'booking', instructorId: r.instructor_id ?? null }; }
@@ -950,5 +1125,23 @@ export interface SkyFlight {
   trackStatus: string; fetchedAt: string;
 }
 export interface SkyRun { id: string; trigger: string; startedAt: string; finishedAt: string | null; days: number; requests: number; newFlights: number; tracks: number; error: string; fromDay: string; cancelled: boolean }
+
+export interface Notice {
+  id: string; title: string; body: string; activeFrom: string; activeTo: string; pinned: boolean;
+  createdBy: string | null; createdByName: string; createdAt: string; updatedByName: string; updatedAt: string;
+}
+export interface Defect {
+  id: string; planeId: string; reportedBy: string | null; reporterName: string;
+  /** When it was found, local time, "YYYY-MM-DDTHH:MM". */
+  reportedAt: string;
+  title: string; description: string; category: string; severity: string; phase: string;
+  tachoT10: number | null; location: string; techlogRef: string; status: string;
+  scheduledFor: string; deferredUntil: string;
+  /** When it was rectified (or checked, for "no fault found"), local time, and by whom (engineer or organisation). */
+  rectifiedAt: string; rectifiedBy: string; rectification: string; crsRef: string;
+  createdAt: string; updatedAt: string; updatedByName: string;
+}
+export interface DefectComment { id: string; defectId: string; userId: string | null; userName: string; kind: 'comment' | 'status'; body: string; createdAt: string }
+export interface DefectImage { id: string; defectId: string; userId: string | null; name: string; mime: string; size: number; createdAt: string }
 
 export interface BackupInfo { version: number; flights: number; bookings: number; users: number; planes: number; lastFlight: string | null }

@@ -14,6 +14,8 @@ import { dataRoutes } from './routes/data.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { auditMiddleware } from './audit.ts';
 import { logtenRoutes } from './routes/logten.ts';
+import { noticeRoutes } from './routes/notices.ts';
+import { defectRoutes } from './routes/defects.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -95,7 +97,8 @@ export function createApp(ctx: Ctx): Hono<Env> {
   // The backup upload is the one exception: it sends a raw file as octet-stream, which a cross-site page cannot send either (it needs a preflight).
   app.use('/api/*', async (c, next) => {
     const type = c.req.header('content-type') ?? '';
-    const rawUpload = c.req.path === '/api/admin/backups/upload' && type.startsWith('application/octet-stream');
+    const rawUpload = (c.req.path === '/api/admin/backups/upload' && type.startsWith('application/octet-stream'))
+      || (c.req.path === '/api/admin/notices/media' && /^(application\/octet-stream|image\/|video\/)/.test(type)); // notice photos and videos
     if ((c.req.method === 'POST' || c.req.method === 'PUT') && !rawUpload && !type.includes('application/json')) return c.json({ error: 'JSON required.' }, 415);
     return next();
   });
@@ -118,6 +121,9 @@ export function createApp(ctx: Ctx): Hono<Env> {
   dataRoutes(app, ctx);
   logtenRoutes(app, ctx);
   adminRoutes(app, ctx);
+  // After adminRoutes: its administrators-only guard on /api/admin/* must run before the notice admin routes.
+  noticeRoutes(app, ctx);
+  defectRoutes(app, ctx);
 
   app.get('*', (c) => {
     const path = c.req.path === '/' ? '/index.html' : c.req.path;

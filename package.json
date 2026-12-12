@@ -12,7 +12,6 @@
     "dev": "DEV_RELOAD=1 node --watch src/server.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/",
-    "seed": "node dist/seed.js",
     "backup": "node dist/backupCli.js"
   },
   "dependencies": {

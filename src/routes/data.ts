@@ -9,10 +9,12 @@ import { ValidationError, parseBooking, parseFeedback, parseFeedbackImages, pars
 
 /** The "About" box: who made the app and a short biography. The creator and biography can be changed in Settings, General. */
 import { readVersion } from '../version.ts';
+import { openDefectWarnings } from './defects.ts';
+import { localToday } from './notices.ts';
 
 const VERSION = readVersion();
 export const APP_CREATED = '2026-11-26';
-const DEFAULT_BIO = 'Paul built Flight Log to replace the Google Sheet he used to track what it costs to hire the club aircraft, G-ABCD: each flight, the charge from the tacho reading, landing fees, payments and the running balance. The application then expanded and became a complete application, and it is hosted on a cloud server.';
+const DEFAULT_BIO = 'Paul built Flight Log to replace the Google Sheet he used to track what it costs to hire a club aircraft: each flight, the charge from the tacho reading, landing fees, payments and the running balance. The application then expanded and became a complete application, and it is hosted on a cloud server.';
 export function aboutText(store: { kv(k: string): string | null }) {
   return { aboutCreator: store.kv('about.creator') || 'Paul Norris', aboutBio: store.kv('about.bio') ?? DEFAULT_BIO };
 }
@@ -123,6 +125,10 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
       flights: flights.map((f) => flightFor(me, f)),
       maintenance: store.listMaintenance(),
       services: admin ? services : [],
+      // Open defects that make an aircraft unserviceable or restricted (for warnings), and for admins how many await a look.
+      defectWarnings: openDefectWarnings(store, new Set(planes.map((p) => p.id))),
+      activeNotices: store.listNotices(localToday(ctx)).map((n) => ({ id: n.id, updatedAt: n.updatedAt })),
+      newDefects: admin ? store.listDefects().filter((d) => d.status === 'reported').length : 0,
       version: VERSION,
     });
   });

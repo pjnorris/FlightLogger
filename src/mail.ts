@@ -40,12 +40,16 @@ export class Mailer {
   async send(to: string | string[], subject: string, text: string): Promise<void> {
     const c = this.config();
     if (!c.host || !c.from) throw new MailError('Email is not set up. Add the SMTP settings first.');
-    const pass = this.store.kv('smtp.pass');
+    const stored = this.store.kv('smtp.pass');
+    let pass = '';
+    try { pass = stored ? decrypt(this.secret, stored) : ''; } catch {
+      throw new MailError('The saved SMTP password cannot be read: the secret it was saved with (SESSION_SECRET) has changed. Enter the password again under Settings, Email.');
+    }
     const transport = nodemailer.createTransport({
       host: c.host, port: c.port, secure: c.security === 'tls',
       requireTLS: c.security === 'starttls', ignoreTLS: c.security === 'none',
       tls: { rejectUnauthorized: c.verifyCert },
-      auth: c.user ? { user: c.user, pass: pass ? decrypt(this.secret, pass) : '' } : undefined,
+      auth: c.user ? { user: c.user, pass } : undefined,
       connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
     });
     try {

@@ -353,3 +353,22 @@ td .row-actions{flex-wrap:nowrap;justify-content:flex-start}
 .missingTable td[data-label="Track"]{order:8}
 .missingTable .log-status .btn{flex:0 0 auto}
 .route-live{height:52vh}
+
+/* Notice board and defects, phone */
+@media (max-width:760px),(max-height:500px) and (max-width:950px){
+  .tabbar a{position:relative}
+  .tab-badge{position:absolute;top:4px;left:calc(50% + 6px);min-width:18px;height:18px;font-size:10px}
+  .notice-head h2{font-size:19px}
+  .rich [data-size="s"]{width:50%}
+  .rich [data-size="m"]{width:75%}
+  .rich [data-size="l"],.rich [data-size="full"]{width:100%}
+  .pager{justify-content:center}
+  .rte-btn{min-width:38px;height:38px}
+  .rte-area{max-height:45vh}
+  .defectTable td[data-label="Defect"]{order:-1;grid-column:1/-1;font-size:16px}
+  .defectTable td[data-label="Defect"]::before{display:none}
+  .noticeTable td[data-label="Notice"]{grid-column:1/-1}
+  .noticeTable td[data-label="Notice"]::before,.noticeTable td[data-label=""]::before{display:none}
+  .defect-detail .facts{grid-template-columns:1fr;gap:0}
+  .defect-detail .facts dd{margin-bottom:6px}
+}

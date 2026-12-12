@@ -4,7 +4,7 @@ import { logtenEntity, logtenHash, logtenLinks, logtenSkip } from '../src/logten
 import type { Flight } from '../src/calc.ts';
 
 const flight = (o: Partial<Flight> = {}): Flight => ({
-  id: 'abc', date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '10:16', on: '10:47', takeoff: '10:23', land: '10:45',
+  id: 'abc', date: '2026-06-20', from: 'EGLK', to: 'EGHO', off: '10:06', on: '10:37', takeoff: '10:13', land: '10:35',
   tachoStart: 12981, tachoEnd: 12986, landings: 0, paidOn: '', paidPence: null, ...o,
 });
 
@@ -12,12 +12,12 @@ test('a flight maps to LogTen fields: Out/Off/On/In, times, counts, aircraft and
   const e = logtenEntity(flight({ passengers: 1 }), { registration: 'G-ABCD', typeCode: 'P28A', aircraftClass: 'Single-Engine Land', aircraftMake: 'PIPER AIRCRAFT CORP. (USA)', aircraftModel: 'PA-28RT Arrow 4' });
   assert.equal(e.entity_name, 'Flight');
   assert.equal(e.flight_key, 'flightlog:abc');
-  assert.equal(e.flight_flightDate, '2026-06-07');
+  assert.equal(e.flight_flightDate, '2026-06-20');
   assert.equal(e.flight_from, 'EGLK'); assert.equal(e.flight_to, 'EGHO');
-  assert.equal(e.flight_actualDepartureTime, '2026-06-07 10:16'); // Out = off blocks
-  assert.equal(e.flight_takeoffTime, '2026-06-07 10:23'); // Off = take off
-  assert.equal(e.flight_landingTime, '2026-06-07 10:45'); // On = landing
-  assert.equal(e.flight_actualArrivalTime, '2026-06-07 10:47'); // In = on blocks
+  assert.equal(e.flight_actualDepartureTime, '2026-06-20 10:06'); // Out = off blocks
+  assert.equal(e.flight_takeoffTime, '2026-06-20 10:13'); // Off = take off
+  assert.equal(e.flight_landingTime, '2026-06-20 10:35'); // On = landing
+  assert.equal(e.flight_actualArrivalTime, '2026-06-20 10:37'); // In = on blocks
   assert.equal(e.flight_totalTime, '0:31'); assert.equal(e.flight_pic, '0:31'); assert.equal(e.flight_duration, '0:22');
   assert.equal(e.flight_selectedAircraftClass, 'Single-Engine Land');
   assert.equal(e.flight_selectedMake, 'PIPER AIRCRAFT CORP. (USA)'); assert.equal(e.flight_selectedModel, 'PA-28RT Arrow 4');
@@ -36,15 +36,15 @@ test('day and night counts are sent as recorded, including zeros', () => {
 
 test('a flight that crosses UTC midnight moves later times to the next day; missing times are left out', () => {
   const e = logtenEntity(flight({ off: '22:30', takeoff: '22:40', land: '23:10', on: '23:20' }), null);
-  assert.equal(e.flight_actualDepartureTime, '2026-06-07 22:30');
-  assert.equal(e.flight_takeoffTime, '2026-06-07 22:40');
-  assert.equal(e.flight_landingTime, '2026-06-07 23:10');
-  assert.equal(e.flight_actualArrivalTime, '2026-06-07 23:20');
+  assert.equal(e.flight_actualDepartureTime, '2026-06-20 22:30');
+  assert.equal(e.flight_takeoffTime, '2026-06-20 22:40');
+  assert.equal(e.flight_landingTime, '2026-06-20 23:10');
+  assert.equal(e.flight_actualArrivalTime, '2026-06-20 23:20');
   // Recorded in UTC, so a flight that crosses UTC midnight moves its later times to the next day, and the times are sent as they are.
   const late = logtenEntity(flight({ off: '23:30', takeoff: '23:40', land: '00:10', on: '00:20' }), null);
-  assert.equal(late.flight_actualDepartureTime, '2026-06-07 23:30');
-  assert.equal(late.flight_landingTime, '2026-06-08 00:10');
-  assert.equal(late.flight_actualArrivalTime, '2026-06-08 00:20');
+  assert.equal(late.flight_actualDepartureTime, '2026-06-20 23:30');
+  assert.equal(late.flight_landingTime, '2026-06-21 00:10');
+  assert.equal(late.flight_actualArrivalTime, '2026-06-21 00:20');
   assert.equal(e.flight_totalTime, '0:50');
   const none = logtenEntity(flight({ off: '', on: '', takeoff: '', land: '' }), null);
   for (const k of ['flight_actualDepartureTime', 'flight_takeoffTime', 'flight_landingTime', 'flight_actualArrivalTime', 'flight_totalTime', 'flight_duration']) assert.ok(!(k in none), k);
@@ -76,13 +76,13 @@ test('maintenance flights are not sent', () => {
 import { LOGBOOK_COLUMNS, logbookCsv } from '../src/logbook.ts';
 test('the logbook CSV has the UK / EASA columns, UTC times, block time as total and PIC time, and SELF as PIC', () => {
   const plane = { registration: 'G-ABCD', description: 'PIPER PA-28RT-201' };
-  const csv = logbookCsv([flight({ date: '2026-06-07', off: '10:16', on: '10:47', nightLandings: 1, notes: 'Local, "circuits"' })], () => plane, null);
+  const csv = logbookCsv([flight({ date: '2026-06-20', off: '10:06', on: '10:37', nightLandings: 1, notes: 'Local, "circuits"' })], () => plane, null);
   const [head, row] = csv.trim().split('\r\n');
   assert.equal(head, LOGBOOK_COLUMNS.join(','));
   const c = row!.split(',');
-  assert.equal(c[0], '07/06/2026');
-  assert.equal(c[2], '10:16');
-  assert.equal(c[4], '10:47');
+  assert.equal(c[0], '20/06/2026');
+  assert.equal(c[2], '10:06');
+  assert.equal(c[4], '10:37');
   assert.equal(c[5], 'PIPER PA-28RT-201');
   assert.equal(c[6], 'G-ABCD');
   assert.equal(c[7], '00:31'); // single-pilot SE

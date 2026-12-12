@@ -184,10 +184,14 @@ export class OpenSky {
     if (!clientId || !stored) throw new OpenSkyError('OpenSky is not set up. Add the client id and secret first.', 422);
     const key = clientId + '|' + stored;
     if (this.token && this.token.key === key && this.token.expires > Date.now() + 30000) return this.token.value;
+    let secret: string;
+    try { secret = decrypt(this.secret, stored); } catch {
+      throw new OpenSkyError('The saved OpenSky client secret cannot be read: the secret it was saved with (SESSION_SECRET) has changed. Enter it again under Settings, OpenSky.', 422);
+    }
     const res = await this.get(TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: decrypt(this.secret, stored) }).toString(),
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: secret }).toString(),
     }, 'the OpenSky sign-in server');
     if (res.status === 400 || res.status === 401) throw new OpenSkyError('OpenSky did not accept the client id and secret. Check them under Settings, OpenSky.', 422);
     if (!res.ok) throw new OpenSkyError(`The OpenSky sign-in server answered ${res.status}.`);

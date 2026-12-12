@@ -516,7 +516,7 @@ async function data(box) {
   };
   box.append(h('section', 'panel',
     h('h2', null, 'Import'),
-    h('p', { class: 'note' }, 'The file is read to see which export it is: flights, bookings, aircraft or settings (the sheet’s CSV and the seed format count as flights). Flights and bookings use the aircraft and pilot named in the file; the boxes below are only used when the file does not name them. Anything that already exists is skipped, and aircraft already in the app are updated. You see a preview first.'),
+    h('p', { class: 'note' }, 'The file is read to see which export it is: flights, bookings, aircraft or settings (the sheet’s CSV and a plain CSV of date, from, to, times and tacho count as flights). Flights and bookings use the aircraft and pilot named in the file; the boxes below are only used when the file does not name them. Anything that already exists is skipped, and aircraft already in the app are updated. You see a preview first.'),
     im.el, h('div', 'field', h('label', null, 'CSV file'), file),
     h('div', 'bar', h('button', { class: 'btn', type: 'button', onclick: () => run(false) }, 'Preview')),
     result));

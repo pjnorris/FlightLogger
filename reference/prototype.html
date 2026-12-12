@@ -400,7 +400,7 @@ a.btn{text-decoration:none;color:inherit;display:inline-block}
     try{ db = (typeof claude !== 'undefined') ? await claude.use('db') : null; }catch(e){ db = null; }
     if(!db){ hasDb = false; loaded = true; setStatus('local'); render(); return; }
     hasDb = true;
-    ref = db.doc('abcd/log');
+    ref = db.doc('aircraft/log');
     var slow = setTimeout(function(){ if(!loaded) setStatus('slow'); }, 10000);
     ref.onSnapshot(function(snap){
       clearTimeout(slow);

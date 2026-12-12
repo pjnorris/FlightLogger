@@ -19,7 +19,6 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY public ./public
-COPY seed ./seed
 RUN mkdir -p /data /backups && chown node:node /data /backups
 USER node
 EXPOSE 3000

@@ -47,7 +47,7 @@ test('parseAircraft: hex codes, registrations and tidying', () => {
 
 test('dayBounds: a London day, in winter (GMT) and summer (BST)', () => {
   assert.deepEqual(dayBounds('2026-12-11'), { begin: Date.UTC(2026, 11, 11) / 1000, end: Date.UTC(2026, 11, 12) / 1000 });
-  assert.deepEqual(dayBounds('2026-06-07'), { begin: Date.UTC(2026, 5, 6, 23) / 1000, end: Date.UTC(2026, 5, 7, 23) / 1000 });
+  assert.deepEqual(dayBounds('2026-06-20'), { begin: Date.UTC(2026, 5, 19, 23) / 1000, end: Date.UTC(2026, 5, 20, 23) / 1000 });
   // The day the clocks go back is 25 hours long.
   const d = dayBounds('2026-10-25');
   assert.equal(d.end - d.begin, 25 * 3600);

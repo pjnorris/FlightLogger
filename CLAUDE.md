@@ -1,6 +1,6 @@
-# G-ABCD Flight Cost Log
+# Flight Cost Log
 
-A small self-hosted web app that tracks the cost of hiring a club aircraft (G-ABCD): flights, tacho-based charges, landing fees, payments and a running balance. It replaces a Google Sheet and keeps the two in sync. It runs in Docker on the owner's home server with its own database.
+A small self-hosted web app that tracks the cost of hiring a club aircraft: flights, tacho-based charges, landing fees, payments and a running balance. It replaces a Google Sheet and keeps the two in sync. It runs in Docker on the owner's home server with its own database.
 
 A working single-file prototype is in `reference/prototype.html`. It was built as a Claude artifact, so it uses that platform's storage and Google connector. Port its behaviour and UI, but not its storage or sync plumbing.
 
@@ -51,11 +51,11 @@ Money: store as integer pence or `NUMERIC(10,2)`. Never float.
 
 ## Google Sheet sync
 
-Sheet ID: `YOUR_SHEET_ID`, tab `Sheet1` (sheetId 0).
+Sheet ID: from `SHEET_ID` in `.env` (never in the repo), tab `Sheet1` (sheetId 0).
 
 Layout:
 - Rate in `S1` (named range `HrRate`), landing fee in `S2` (named range `Landing`). Labels in `R1`, `R2`.
-- A Google Sheets "table" named `GABCD` with the header in row 5. Data starts in row 6. The table ends in a totals footer row (`=count(GABCD[Date])`, `=SUM(GABCD[LogBook])`, and so on). **The table range from the API includes that footer, so the last flight is the last row with a date in column A, not the table's last row.** Read the table range plus one row and stop at the first row that is not a date.
+- A Google Sheets "table" named after the aircraft (referred to as `TABLE` below) with the header in row 5. Data starts in row 6. The table ends in a totals footer row (`=count(TABLE[Date])`, `=SUM(TABLE[LogBook])`, and so on). **The table range from the API includes that footer, so the last flight is the last row with a date in column A, not the table's last row.** Read the table range plus one row and stop at the first row that is not a date.
 - Columns A to R: Date, From, To, Off Blocks, On Blocks, LogBook, Take Off, Landing, Airborne, Start, End, Tacho, Cost, EGLK (landing fee flag, 1 or 0), Total, Paid (date), Transferred (amount), Difference.
 - Input columns: A, B, C, D, E, G, H, J, K, N, P, Q. The rest are formulas. Column J (Start) is usually `=K<previous row>` but is a typed value when another pilot flew in between.
 - Formulas for row `r`, as they exist today:
@@ -82,7 +82,7 @@ Improvements to make in the real app:
 
 ## UI (from the prototype)
 
-- Header with the registration plate "G-ABCD", title, save/sync status, buttons: Sync with Google Sheet, Export CSV, Add flight.
+- Header with the registration plate of the aircraft, title, save/sync status, buttons: Sync with Google Sheet, Export CSV, Add flight.
 - Rates strip: hourly rate, landing fee, home airfield.
 - Summary tiles: outstanding balance (prominent; amber when owing, green when clear), total charges (flying plus landing), paid, tacho hours (at the current rate), block time and airborne time.
 - Ledger table: Date, Route, Block (with off to on times), Airborne (with take off to landing times), Tacho (start to end), Flight cost, Landing, Brought fwd, Paid (with date), Balance with a status pill (Settled, Owing, Credit), Edit. Footer with totals.
@@ -90,27 +90,11 @@ Improvements to make in the real app:
 - Tacho start defaults to the previous flight's end and is editable.
 - Light and dark themes, readable on a phone, wide table scrolls sideways. Fonts: IBM Plex Sans, Plex Sans Condensed, Plex Mono. Accent is an instrument blue, amber for owing.
 
-## Seed data (the sheet's current rows)
+## Test data
 
-```csv
-date,from,to,off,on,takeoff,landing,start,end,landing_fee,paid_on,transferred
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,
-```
+Never put real flight data, registrations, Mode S hex codes or sheet IDs in the repo (code, tests, docs or this file). Tests use invented flights in `test/fixtures.ts` and example values such as `G-ABCD` and hex `ABC123`.
 
-Expected results with rate £180 and landing fee £24 (matches the sheet's footer, apart from its `Total`):
-- 8 flights, tacho 7.0 h, block time 07:36, airborne time 05:43
-- flight cost £1,260.00, landing fees £120.00 (5 landings), total charges £1,380.00
-- paid £1,380.00, outstanding £0.00
-- the sheet footer's `Total` of £1,542.00 is the double-counted figure, so do not reproduce it
-
-Use these as test fixtures, and write unit tests for the calculation module covering the carry-forward chain: the 07/06 EGHO to EGLK row owes £18 after a £96 payment and is cleared by the next row (14/06 total due £258.00); the first 29/07 row owes £144 and is cleared by the next row (total due £294.00). Add a test where the last flight is unpaid, so Outstanding and the Owing pill show.
+The calculation tests cover the carry-forward chain with those fixtures: an underpaid row that rolls into the next row's brought forward and is cleared by it, an unpaid row cleared by the next, the totals (tacho, block and airborne time, cost, landings, charges, paid, outstanding), and a case where the last flight is unpaid, so Outstanding and the Owing pill show. Do not copy the sheet footer's double-counted `Total`.
 
 ## Deployment
 

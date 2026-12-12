@@ -130,7 +130,7 @@ test('sync: any error stops the run straight away, with no further days or track
   const r = await sync.start({ trigger: 'manual', now: new Date('2026-12-12T09:00:00Z') });
   assert.deepEqual(flightCalls().map((u) => new Date(Number(new URL(u).searchParams.get('begin')) * 1000).toISOString().slice(0, 10)),
     ['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09']); // nothing after the failing day
-  assert.match(r.error, /^G-ABCD 2026-12-09: /);
+  assert.match(r.error, /^G-AAAA 2026-12-09: /);
   assert.equal(r.cancelled, false);
   assert.equal(tracks, 0, 'no tracks after an error');
   assert.equal(store.listSkyFlights().length, 1, 'what came before the error is kept');

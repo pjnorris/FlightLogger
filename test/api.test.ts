@@ -483,8 +483,8 @@ test('CSV import previews, skips duplicates and reports bad rows', async () => {
   const plane = store.listPlanes()[0]!;
   const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
   const csv = 'date,from,to,off,on,takeoff,landing,start,end,landing_fee,paid_on,transferred\n'
-    + '2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,\n'
-    + '2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,\n'
+    + '2026-06-20,EGLK,EGHO,11:06,11:37,11:13,11:35,1298.1,1298.6,0,2026-06-22,90.00\n'
+    + '20/06/2026,EGHO,EGLK,13:20,13:58,13:26,13:52,1299.6,1300.1,1,22/06/2026,"£96.00"\n'
     + 'bad,EGLK,EGHO,,,,,1,2,0,,\n';
   const base = { csv, planeId: plane.id, userId: admin.id };
   const preview = await call(app, 'POST', '/api/admin/import', base, adminCookie);
@@ -511,8 +511,8 @@ test('CSV export keeps a running balance per pilot', async () => {
   assert.equal(csv.length, 3);
   assert.match(csv[0]!, /Aircraft,Pilot,Hourly rate/);
   // each flight is its pilot's first, so the balance is that flight's own charge. The admin's has no landing fee set, Pat's follows the destination.
-  assert.match(csv[1]!, /,180\.00,G-ABCD,Administrator,180\.00,24\.00,Flight,,1,0,1,1,0,0,UTC,PIC$/);
-  assert.match(csv[2]!, /,204\.00,G-ABCD,Pat Pilot,180\.00,24\.00,Flight,,1,0,1,1,0,0,UTC,PIC$/);
+  assert.match(csv[1]!, /,180\.00,G-AAAA,Administrator,180\.00,24\.00,Flight,,1,0,1,1,0,0,UTC,PIC$/);
+  assert.match(csv[2]!, /,204\.00,G-AAAA,Pat Pilot,180\.00,24\.00,Flight,,1,0,1,1,0,0,UTC,PIC$/);
 });
 
 test('the account page: change password signs out other sessions but not this one', async () => {
@@ -688,7 +688,7 @@ test('aircraft details and the service record: admins record them, pilots never 
 
   const s1 = await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13000, doneOn: '2026-08-01', notes: 'oil' }, adminCookie);
   assert.equal(s1.res.status, 201);
-  const s2 = await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 43500, doneOn: '2026-09-01' }, adminCookie);
+  const s2 = await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13500, doneOn: '2026-09-01' }, adminCookie);
   assert.equal(store.listServices().length, 2);
   assert.equal((await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 1, doneOn: 'x' }, adminCookie)).res.status, 400);
   const admState = await call(app, 'GET', '/api/state', undefined, adminCookie);
@@ -697,9 +697,9 @@ test('aircraft details and the service record: admins record them, pilots never 
   assert.deepEqual(state.json.services, []);
   assert.equal('details' in state.json.planes[0], false);
   assert.equal((await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 1, doneOn: '2026-01-01' }, pat.cookie)).res.status, 403);
-  const ed = await call(app, 'PUT', '/api/admin/services/' + s2.json.service.id, { tachoT10: 43600, doneOn: '2026-09-02', notes: 'fixed' }, adminCookie);
+  const ed = await call(app, 'PUT', '/api/admin/services/' + s2.json.service.id, { tachoT10: 13600, doneOn: '2026-09-02', notes: 'fixed' }, adminCookie);
   assert.equal(ed.res.status, 200);
-  assert.deepEqual(store.getService(s2.json.service.id), { id: s2.json.service.id, planeId: plane.id, tachoT10: 43600, doneOn: '2026-09-02', notes: 'fixed' });
+  assert.deepEqual(store.getService(s2.json.service.id), { id: s2.json.service.id, planeId: plane.id, tachoT10: 13600, doneOn: '2026-09-02', notes: 'fixed' });
   assert.equal((await call(app, 'PUT', '/api/admin/services/' + s2.json.service.id, { tachoT10: 1, doneOn: 'x' }, adminCookie)).res.status, 400);
   assert.equal((await call(app, 'PUT', '/api/admin/services/' + s2.json.service.id, { tachoT10: 1, doneOn: '2026-01-01' }, pat.cookie)).res.status, 403);
   assert.equal((await call(app, 'DELETE', '/api/admin/services/' + s2.json.service.id, undefined, adminCookie)).res.status, 200);
@@ -766,8 +766,8 @@ test('every user is told the tacho at which the next service is due, once one is
   assert.equal(await due(pat.cookie), null);
   await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13000, doneOn: '2026-08-01' }, adminCookie);
   await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13200, doneOn: '2026-09-01' }, adminCookie);
-  assert.equal(await due(pat.cookie), 43700);
-  assert.equal(await due(adminCookie), 43700);
+  assert.equal(await due(pat.cookie), 13700);
+  assert.equal(await due(adminCookie), 13700);
 });
 
 test('bookings export lists every booking and maintenance slot, past and future, and is admin only', async () => {
@@ -795,13 +795,13 @@ test('aircraft export has one row per aircraft with details and the latest servi
   const pat = await makeUser(app, adminCookie);
   await call(app, 'PUT', '/api/admin/planes/' + plane.id, { registration: plane.registration, description: plane.description, ratePence: plane.ratePence, landingPence: plane.landingPence, home: plane.home, active: true, isDefault: true, serviceIntervalT10: 500, details: { serial: '28-1', arcExpiry: '2027-03-01', notes: 'a, b' } }, adminCookie);
   await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13000, doneOn: '2026-08-01' }, adminCookie);
-  await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 43300, doneOn: '2026-09-01' }, adminCookie);
+  await call(app, 'POST', `/api/admin/planes/${plane.id}/services`, { tachoT10: 13300, doneOn: '2026-09-01' }, adminCookie);
   const lines = (await (await app.request('/api/admin/export-aircraft.csv', { headers: { cookie: adminCookie } })).text()).trim().split('\n');
   assert.equal(lines.length, 2);
   assert.ok(lines[0]!.startsWith('Registration,Description,Home airfield,Active,Default,Hourly rate'));
   assert.ok(lines[1]!.startsWith(plane.registration + ','));
   assert.ok(lines[1]!.includes(',28-1,'));
-  assert.ok(lines[1]!.includes(',01/03/2027,"a, b",01/09/2026,4330.0,4380.0,2'));
+  assert.ok(lines[1]!.includes(',01/03/2027,"a, b",01/09/2026,1330.0,1380.0,2'));
   assert.equal((await app.request('/api/admin/export-aircraft.csv', { headers: { cookie: pat.cookie } })).status, 403);
 });
 
@@ -1162,7 +1162,7 @@ test('LogTen: a pilot prepares and marks their own flights; edits show as change
   const admin = await login(app, 'boss@club.test', 'correct-horse-battery');
   const pat = await makeUser(app, admin);
   const plane = store.listPlanes()[0]!;
-  const body = { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '11:16', on: '11:47', takeoff: '11:23', land: '11:45', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
+  const body = { planeId: plane.id, date: '2026-06-20', from: 'EGLK', to: 'EGHO', off: '11:06', on: '11:37', takeoff: '11:13', land: '11:35', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
   const mine = await call(app, 'POST', '/api/flights', { ...body, nightLandings: 1 }, pat.cookie);
   assert.equal(mine.res.status, 201, mine.text);
   assert.equal(mine.json.flight.dayLandings, 1, 'defaults to one day landing');
@@ -1186,13 +1186,13 @@ test('LogTen: a pilot prepares and marks their own flights; edits show as change
   assert.equal((await call(app, 'POST', '/api/logten/sent', { ids: [id] }, pat.cookie)).res.status, 200);
   assert.deepEqual((await call(app, 'GET', '/api/logten/status', undefined, pat.cookie)).json.status, { [id]: 'sent' });
   // Changing something LogTen holds flags it; changing something it does not hold does not.
-  await call(app, 'PUT', `/api/flights/${id}`, { ...body, nightLandings: 1, land: '11:46' }, pat.cookie);
+  await call(app, 'PUT', `/api/flights/${id}`, { ...body, nightLandings: 1, land: '11:36' }, pat.cookie);
   assert.deepEqual((await call(app, 'GET', '/api/logten/status', undefined, pat.cookie)).json.status, { [id]: 'changed' });
   await call(app, 'POST', '/api/logten/sent', { ids: [id] }, pat.cookie);
   assert.deepEqual((await call(app, 'GET', '/api/logten/status', undefined, pat.cookie)).json.status, { [id]: 'sent' });
 
   // Editing a flight from a form that does not send the counts keeps them.
-  const keep = await call(app, 'PUT', `/api/flights/${id}`, { ...body, land: '11:46' }, pat.cookie);
+  const keep = await call(app, 'PUT', `/api/flights/${id}`, { ...body, land: '11:36' }, pat.cookie);
   assert.equal(keep.json.flight.nightLandings, 1);
   const audit = await call(app, 'GET', '/api/admin/audit?category=logten', undefined, admin);
   assert.deepEqual(audit.json.entries.map((e: any) => e.action).sort(), ['logten.prepare', 'logten.sent', 'logten.sent']);
@@ -1204,7 +1204,7 @@ test('passenger names: kept for the pilot and admins, hidden from other pilots, 
   const pat = await makeUser(app, admin);
   const sam = await makeUser(app, admin, 'sam@club.test', 'Sam Spare');
   const plane = store.listPlanes()[0]!;
-  const body = { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '10:16', on: '10:47', takeoff: '10:23', land: '10:45', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
+  const body = { planeId: plane.id, date: '2026-06-20', from: 'EGLK', to: 'EGHO', off: '10:06', on: '10:37', takeoff: '10:13', land: '10:35', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
   const r = await call(app, 'POST', '/api/flights', { ...body, passengers: 0, crew: [' Alex A ', '', 'Chris C'] }, pat.cookie);
   assert.equal(r.res.status, 201, r.text);
   assert.deepEqual(r.json.flight.crew, ['Alex A', '', 'Chris C']);
@@ -1240,7 +1240,7 @@ test('LogTen field mappings: administrators only, validated, saved, applied to w
   const nodate = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: { ...got.json.mapping, flight_flightDate: '' } }, admin);
   assert.equal(nodate.res.status, 400);
   const plane = store.listPlanes()[0]!;
-  const f = await call(app, 'POST', '/api/flights', { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '11:16', on: '11:47', takeoff: '11:23', land: '11:45', tachoStart: 12981, tachoEnd: 12986, landings: 0, notes: 'circuits' }, pat.cookie);
+  const f = await call(app, 'POST', '/api/flights', { planeId: plane.id, date: '2026-06-20', from: 'EGLK', to: 'EGHO', off: '11:06', on: '11:37', takeoff: '11:13', land: '11:35', tachoStart: 12981, tachoEnd: 12986, landings: 0, notes: 'circuits' }, pat.cookie);
   const link = async () => decodeURIComponent((await call(app, 'POST', '/api/logten/links', { ids: [f.json.flight.id] }, pat.cookie)).json.links[0].url);
   assert.ok((await link()).includes('Imported from Flight Log'));
   const saved = await call(app, 'PUT', '/api/admin/logten/mapping', { mapping: { ...got.json.mapping, flight_remarks: 'route' } }, admin);
@@ -1273,7 +1273,7 @@ test('saved passengers: remembered from flights, private to each pilot, and remo
   const pat = await makeUser(app, admin);
   const sam = await makeUser(app, admin, 'sam@club.test', 'Sam Spare');
   const plane = store.listPlanes()[0]!;
-  const body = { planeId: plane.id, date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '10:16', on: '10:47', takeoff: '10:23', land: '10:45', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
+  const body = { planeId: plane.id, date: '2026-06-20', from: 'EGLK', to: 'EGHO', off: '10:06', on: '10:37', takeoff: '10:13', land: '10:35', tachoStart: 12981, tachoEnd: 12986, landings: 0 };
   assert.equal((await call(app, 'POST', '/api/flights', { ...body, passengers: 0, crew: ['Alex A', '', 'Chris C', 'Not A Passenger'] }, pat.cookie)).res.status, 201);
   assert.deepEqual((await call(app, 'GET', '/api/passengers', undefined, pat.cookie)).json.passengers, ['Alex A', 'Chris C']);
   assert.deepEqual((await call(app, 'GET', '/api/passengers', undefined, sam.cookie)).json.passengers, []);
@@ -1293,4 +1293,198 @@ test('a flight keeps its flight type, and an unknown one falls back to PIC', asy
   assert.equal(a.json.flight.capacity, 'dualReceived');
   const b = await call(app, 'POST', '/api/flights', flightBody(plane.id, { capacity: 'nonsense', date: '2026-09-04' }), cookie);
   assert.equal(b.json.flight.capacity, 'pic');
+});
+
+test('notice board: everyone reads what is showing today, pinned first; only admins manage it, and the text is cleaned', async () => {
+  const { app } = setup('2026-08-01');
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const add = (b: object) => call(app, 'POST', '/api/admin/notices', b, adminCookie);
+  const old = await add({ title: 'Old news', body: '<p>gone</p>', activeFrom: '2026-07-01', activeTo: '2026-07-31' });
+  assert.equal(old.res.status, 201, old.text);
+  const now = await add({ title: 'Fuel price', body: '<p>Avgas is <b>£2.80</b><script>alert(1)</script><img src=x onerror=alert(1)></p>', activeFrom: '2026-07-20' });
+  const pinned = await add({ title: 'Runway works', body: '<p onclick="x">Use <a href="javascript:alert(1)">26</a> <a href="https://club.test/notam">NOTAM</a></p>', activeFrom: '2026-07-01', activeTo: '2026-08-10', pinned: true });
+  await add({ title: 'Christmas party', activeFrom: '2026-12-01' });
+  assert.equal(now.json.notice.body, '<p>Avgas is <strong>£2.80</strong></p>');
+  assert.equal(pinned.json.notice.body, '<p>Use 26 <a href="https://club.test/notam" target="_blank" rel="noopener noreferrer nofollow">NOTAM</a></p>');
+
+  const seen = await call(app, 'GET', '/api/notices', undefined, pat.cookie);
+  assert.equal(seen.res.status, 200);
+  assert.deepEqual(seen.json.notices.map((n: any) => n.title), ['Runway works', 'Fuel price']); // pinned first; expired and future ones hidden
+  assert.equal(seen.json.notices[0].author, 'Administrator');
+
+  for (const [m, p, b] of [['GET', '/api/admin/notices'], ['POST', '/api/admin/notices', { title: 'x' }], ['PUT', '/api/admin/notices/' + now.json.notice.id, { title: 'x' }], ['DELETE', '/api/admin/notices/' + now.json.notice.id]] as const)
+    assert.equal((await call(app, m, p, b, pat.cookie)).res.status, 403, `${m} ${p}`);
+
+  const all = (await call(app, 'GET', '/api/admin/notices', undefined, adminCookie)).json.notices;
+  assert.deepEqual(all.map((n: any) => [n.title, n.state]), [['Runway works', 'active'], ['Christmas party', 'scheduled'], ['Fuel price', 'active'], ['Old news', 'expired']]);
+  assert.equal((await add({ title: '' })).res.status, 400);
+  assert.equal((await add({ title: 'Backwards', activeFrom: '2026-08-05', activeTo: '2026-08-01' })).res.status, 400);
+  const ed = await call(app, 'PUT', '/api/admin/notices/' + now.json.notice.id, { title: 'Fuel price (updated)', body: '<p>£2.85</p>', activeFrom: '2026-07-20', pinned: true }, adminCookie);
+  assert.equal(ed.res.status, 200);
+  assert.equal(ed.json.notice.createdAt, now.json.notice.createdAt);
+  assert.equal((await call(app, 'DELETE', '/api/admin/notices/' + old.json.notice.id, undefined, adminCookie)).res.status, 200);
+  const audit = (await call(app, 'GET', '/api/admin/audit', undefined, adminCookie)).json.entries.map((e: any) => e.action);
+  assert.ok(audit.includes('notice.create') && audit.includes('notice.update') && audit.includes('notice.delete'));
+});
+
+test('defects: pilots report and edit their own but cannot delete or set the status; admins manage, comment and rectify', async () => {
+  const { app, store, mailer } = setup('2026-08-01');
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const sam = await makeUser(app, adminCookie, 'sam@club.test', 'Sam');
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4f20000000049454e44ae426082', 'hex').toString('base64');
+  const report = { planeId: plane.id, reportedAt: '2026-07-30T10:15', title: 'Left landing light inoperative', description: '<p>Found on <b>pre-flight</b>.<script>x</script></p>', category: 'electrical', severity: 'restricted', phase: 'preflight', tacho: '1216.4', techlogRef: 'TL-042' };
+  mailer.sent.length = 0;
+  const r = await call(app, 'POST', '/api/defects', { ...report, status: 'rectified', images: [{ name: 'light.png', data: png }] }, pat.cookie);
+  assert.equal(r.res.status, 201, r.text);
+  const id = r.json.defect.id;
+  assert.equal(r.json.defect.status, 'reported', 'a pilot cannot set the status');
+  assert.equal(r.json.defect.reporterName, 'Pat Pilot');
+  assert.equal(r.json.defect.description, '<p>Found on <strong>pre-flight</strong>.</p>');
+  assert.equal(r.json.defect.tachoT10, 12164);
+  assert.equal(r.json.defect.location, plane.home, 'where it is defaults to its home airfield');
+  assert.equal(r.json.images.length, 1);
+  assert.equal(mailer.sent.length, 1, 'the administrators are told');
+  assert.match(mailer.sent[0]!.subject, /Defect on .*Left landing light inoperative/);
+  assert.match(mailer.sent[0]!.text, /Flyable with restrictions/);
+
+  // Everyone who can book the aircraft sees it, and its photo; the warning reaches the calendar.
+  const list = (await call(app, 'GET', '/api/defects', undefined, sam.cookie)).json.defects;
+  assert.deepEqual(list.map((d: any) => [d.title, d.status, d.reporterName, d.mine]), [['Left landing light inoperative', 'reported', 'Pat Pilot', false]]);
+  assert.equal((await call(app, 'GET', '/api/defects/images/' + r.json.images[0].id, undefined, sam.cookie)).res.status, 200);
+  assert.deepEqual((await call(app, 'GET', '/api/state', undefined, sam.cookie)).json.defectWarnings.map((w: any) => w.severity), ['restricted']);
+  assert.equal((await call(app, 'GET', '/api/state', undefined, adminCookie)).json.newDefects, 1);
+
+  // Sam cannot change Pat's report; nobody but an admin deletes or comments.
+  assert.equal((await call(app, 'PUT', '/api/defects/' + id, { ...report, title: 'Hijack' }, sam.cookie)).res.status, 403);
+  assert.equal((await call(app, 'DELETE', '/api/defects/' + id, undefined, pat.cookie)).res.status, 403);
+  assert.equal((await call(app, 'POST', `/api/defects/${id}/comments`, { body: 'me too' }, pat.cookie)).res.status, 403);
+  assert.equal((await call(app, 'POST', '/api/defects', { ...report, severity: 'catastrophic' }, pat.cookie)).res.status, 400);
+  assert.equal((await call(app, 'POST', '/api/defects', { ...report, title: '' }, pat.cookie)).res.status, 400);
+  assert.equal((await call(app, 'POST', '/api/defects', { ...report, reportedAt: '2099-01-01T10:00' }, pat.cookie)).res.status, 400);
+
+  // Pat corrects the report; the status stays.
+  const ed = await call(app, 'PUT', '/api/defects/' + id, { ...report, severity: 'unserviceable', status: 'rectified' }, pat.cookie);
+  assert.equal(ed.res.status, 200, ed.text);
+  assert.equal(ed.json.defect.severity, 'unserviceable');
+  assert.equal(ed.json.defect.status, 'reported');
+
+  // The admin works it: acknowledged, a comment, scheduled, then rectified with when, by whom and the CRS.
+  const admin = (extra: object) => call(app, 'PUT', '/api/defects/' + id, { ...report, severity: 'unserviceable', ...extra }, adminCookie);
+  assert.equal((await admin({ status: 'acknowledged' })).res.status, 200);
+  const cm = await call(app, 'POST', `/api/defects/${id}/comments`, { body: 'Bulb ordered.' }, adminCookie);
+  assert.equal(cm.res.status, 201);
+  assert.equal((await admin({ status: 'scheduled', scheduledFor: '2026-08-05' })).json.defect.scheduledFor, '2026-08-05');
+  assert.equal((await admin({ status: 'rectified' })).res.status, 200); // when and by whom default to now and the admin
+  const done = await admin({ status: 'rectified', rectifiedAt: '2026-08-05T14:30', rectifiedBy: 'Blackbushe Aero Engineering', rectification: 'Replaced bulb, tested OK.', crsRef: 'CRS 1234' });
+  assert.equal(done.res.status, 200, done.text);
+  assert.deepEqual([done.json.defect.status, done.json.defect.rectifiedAt, done.json.defect.rectifiedBy, done.json.defect.crsRef], ['rectified', '2026-08-05T14:30', 'Blackbushe Aero Engineering', 'CRS 1234']);
+  assert.deepEqual(done.json.comments.map((c: any) => [c.kind, c.body]), [
+    ['status', 'Status changed from Reported to Acknowledged.'],
+    ['comment', 'Bulb ordered.'],
+    ['status', 'Status changed from Acknowledged to Scheduled for repair, for 05/08/2026.'],
+    ['status', `Status changed from Scheduled for repair to Rectified: ${done.json.comments[3].body.match(/: (.*) by/)[1]} by Administrator.`],
+  ]);
+  assert.equal(done.json.defect.closed, true);
+  // Comments are read-only for pilots, who can see them.
+  assert.equal((await call(app, 'GET', '/api/defects/' + id, undefined, pat.cookie)).json.comments.length, 4);
+
+  // Closed: Pat can no longer change it; the warning is gone.
+  const late = await call(app, 'PUT', '/api/defects/' + id, report, pat.cookie);
+  assert.equal(late.res.status, 403);
+  assert.match(late.json.error, /closed/);
+  assert.deepEqual((await call(app, 'GET', '/api/state', undefined, sam.cookie)).json.defectWarnings, []);
+
+  // An aircraft with defects keeps its history: it cannot be deleted.
+  assert.equal((await call(app, 'DELETE', '/api/admin/planes/' + plane.id, undefined, adminCookie)).res.status, 409);
+  // The admin can delete a comment and the defect.
+  assert.equal((await call(app, 'DELETE', '/api/defects/comments/' + cm.json.comments.find((c: any) => c.kind === 'comment').id, undefined, adminCookie)).res.status, 200);
+  assert.equal((await call(app, 'DELETE', '/api/defects/' + id, undefined, adminCookie)).res.status, 200);
+  assert.equal(store.listDefects().length, 0);
+  const audit = (await call(app, 'GET', '/api/admin/audit', undefined, adminCookie)).json.entries.map((e: any) => e.action);
+  for (const a of ['defect.create', 'defect.update', 'defect.comment', 'defect.comment-delete', 'defect.delete']) assert.ok(audit.includes(a), a);
+});
+
+test('defects on an aircraft pilots cannot book are hidden from them, except their own; photos are limited and checked', async () => {
+  const { app, store } = setup('2026-08-01');
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const tracked = (await call(app, 'POST', '/api/admin/planes', { registration: 'G-LKAM', description: '', ratePence: 100, landingPence: 10, home: 'EGLK', active: true, bookable: false }, adminCookie)).json.plane;
+  const base = { reportedAt: '2026-07-30T10:15', title: 'Scratch', severity: 'minor', category: 'airframe' };
+  assert.equal((await call(app, 'POST', '/api/defects', { ...base, planeId: tracked.id }, pat.cookie)).res.status, 400);
+  const a = await call(app, 'POST', '/api/defects', { ...base, planeId: tracked.id }, adminCookie);
+  assert.equal(a.res.status, 201);
+  assert.equal((await call(app, 'GET', '/api/defects', undefined, pat.cookie)).json.defects.length, 0);
+  assert.equal((await call(app, 'GET', '/api/defects/' + a.json.defect.id, undefined, pat.cookie)).res.status, 404);
+  const plane = store.listPlanes().find((p) => p.bookable)!;
+  assert.equal((await call(app, 'POST', '/api/defects', { ...base, planeId: plane.id, images: [{ name: 'x.png', data: Buffer.from('not an image').toString('base64') }] }, pat.cookie)).res.status, 400);
+  assert.equal(store.listDefects().length, 1, 'a bad photo saves nothing');
+});
+
+test('notice photos and videos: admins upload them, everyone sees them while the notice shows, videos play in parts, unused ones go', async () => {
+  const { app, store } = setup('2026-08-01');
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const upload = (bytes: Uint8Array, type: string, cookie: string, name = 'clip.mp4') =>
+    app.request('/api/admin/notices/media', { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(name), cookie }, body: bytes });
+  const png = new Uint8Array(Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4f20000000049454e44ae426082', 'hex'));
+  const mp4 = new Uint8Array(4000); mp4.set([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]); for (let i = 12; i < mp4.length; i++) mp4[i] = i % 251;
+
+  assert.equal((await upload(png, 'image/png', pat.cookie)).status, 403);
+  assert.equal((await upload(new Uint8Array(Buffer.from('<script>alert(1)</script>')), 'image/png', adminCookie)).status, 400);
+  const pic = await (await upload(png, 'image/png', adminCookie, 'hangar.png')).json() as any;
+  const vid = await (await upload(mp4, 'video/mp4', adminCookie)).json() as any;
+  assert.deepEqual([pic.media.kind, pic.media.mime, vid.media.kind, vid.media.mime], ['image', 'image/png', 'video', 'video/mp4']);
+
+  // Before it is in a notice, only admins can see an upload.
+  assert.equal((await call(app, 'GET', pic.media.url, undefined, pat.cookie)).res.status, 404);
+  assert.equal((await call(app, 'GET', pic.media.url, undefined, adminCookie)).res.status, 200);
+
+  const body = `<p>The hangar:</p><p><img src="${pic.media.url}" alt="Hangar" data-size="l"></p><p><video src="${vid.media.url}" data-size="full"></video></p>`;
+  const n = await call(app, 'POST', '/api/admin/notices', { title: 'Open day', body, activeFrom: '2026-07-30' }, adminCookie);
+  assert.equal(n.res.status, 201, n.text);
+  assert.match(n.json.notice.body, /<img src="\/api\/notices\/media\/[0-9a-f-]+" alt="Hangar" data-size="l">/);
+  assert.match(n.json.notice.body, /<video src="\/api\/notices\/media\/[0-9a-f-]+" data-size="full" controls preload="metadata" playsinline><\/video>/);
+  const got = await app.request(pic.media.url, { headers: { cookie: pat.cookie } });
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('content-type'), 'image/png');
+  assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
+
+  // A video is fetched in parts.
+  const part = await app.request(vid.media.url, { headers: { cookie: pat.cookie, range: 'bytes=100-199' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 100-199/4000');
+  assert.deepEqual(new Uint8Array(await part.arrayBuffer()), mp4.subarray(100, 200));
+  assert.equal((await app.request(vid.media.url, { headers: { cookie: pat.cookie, range: 'bytes=3990-' } })).headers.get('content-range'), 'bytes 3990-3999/4000');
+  assert.equal((await app.request(vid.media.url, { headers: { cookie: pat.cookie, range: 'bytes=5000-' } })).status, 416);
+
+  // Once the notice is scheduled for later, pilots no longer see its media.
+  await call(app, 'PUT', '/api/admin/notices/' + n.json.notice.id, { title: 'Open day', body, activeFrom: '2026-09-01' }, adminCookie);
+  assert.equal((await call(app, 'GET', pic.media.url, undefined, pat.cookie)).res.status, 404);
+
+  // Taking the video out of the text deletes it; deleting the notice deletes the rest.
+  await call(app, 'PUT', '/api/admin/notices/' + n.json.notice.id, { title: 'Open day', body: `<p><img src="${pic.media.url}"></p>`, activeFrom: '2026-07-30' }, adminCookie);
+  assert.equal(store.noticeMediaInfo(vid.media.id), null);
+  assert.ok(store.noticeMediaInfo(pic.media.id));
+  // A notice with only a photo is not empty.
+  assert.match((await call(app, 'GET', '/api/notices', undefined, pat.cookie)).json.notices[0].body, /<img /);
+  await call(app, 'DELETE', '/api/admin/notices/' + n.json.notice.id, undefined, adminCookie);
+  assert.equal(store.noticeMediaInfo(pic.media.id), null);
+});
+
+test('notice board pages', async () => {
+  const { app } = setup('2026-08-01');
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  for (let i = 1; i <= 12; i++) await call(app, 'POST', '/api/admin/notices', { title: 'Notice ' + i, activeFrom: `2026-07-${String(i).padStart(2, '0')}`, pinned: i === 1 }, adminCookie);
+  const p1 = (await call(app, 'GET', '/api/notices?per=5', undefined, pat.cookie)).json;
+  assert.deepEqual([p1.total, p1.page, p1.pages, p1.per], [12, 1, 3, 5]);
+  assert.deepEqual(p1.notices.map((n: any) => n.title), ['Notice 1', 'Notice 12', 'Notice 11', 'Notice 10', 'Notice 9']); // pinned first, then newest
+  const p3 = (await call(app, 'GET', '/api/notices?per=5&page=3', undefined, pat.cookie)).json;
+  assert.deepEqual(p3.notices.map((n: any) => n.title), ['Notice 3', 'Notice 2']);
+  assert.equal((await call(app, 'GET', '/api/notices?per=5&page=99', undefined, pat.cookie)).json.page, 3);
+  assert.equal((await call(app, 'GET', '/api/notices?per=7', undefined, pat.cookie)).json.per, 10, 'only the offered page sizes');
+  assert.equal((await call(app, 'GET', '/api/admin/notices', undefined, adminCookie)).json.per, 20);
 });
