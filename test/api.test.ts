@@ -439,10 +439,11 @@ test('Missing flights: administrators only, sync runs in the background, flights
   const { app, store } = setup('2026-08-01', fake);
   const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
   const { cookie } = await makeUser(app, adminCookie);
-  for (const [m, p] of [['GET', '/api/admin/missing-flights'], ['POST', '/api/admin/missing-flights/sync'], ['GET', '/api/admin/missing-flights/status']] as const)
+  for (const [m, p] of [['GET', '/api/admin/missing-flights'], ['POST', '/api/admin/missing-flights/sync'], ['POST', '/api/admin/missing-flights/cancel'], ['GET', '/api/admin/missing-flights/status']] as const)
     assert.equal((await call(app, m, p, m === 'POST' ? {} : undefined, cookie)).res.status, 403, p);
 
   assert.equal((await call(app, 'POST', '/api/admin/missing-flights/sync', {}, adminCookie)).res.status, 400); // no keys yet
+  assert.equal((await call(app, 'POST', '/api/admin/missing-flights/cancel', {}, adminCookie)).res.status, 409); // nothing running
   await call(app, 'PUT', '/api/admin/opensky', { clientId: 'me', clientSecret: 's' }, adminCookie);
   const plane = store.listPlanes()[0]!;
   // The morning flight is in the log; the afternoon one is not.

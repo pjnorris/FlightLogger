@@ -100,6 +100,7 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
       case 'PUT /api/admin/smtp': action = 'settings.smtp'; detail = 'Changed the email server settings'; target = ''; break;
       case 'POST /api/admin/smtp/test': action = 'settings.smtp-test'; detail = 'Sent a test email'; target = ''; break;
       case 'POST /api/admin/missing-flights/sync': action = 'settings.opensky-sync'; detail = body?.from ? `Started an OpenSky sync from ${String(body.from)}` : 'Started an OpenSky sync'; target = ''; break;
+      case 'POST /api/admin/missing-flights/cancel': action = 'settings.opensky-cancel'; detail = 'Cancelled the running OpenSky sync'; target = ''; break;
       case 'PUT /api/admin/missing-flights/nightly': action = 'settings.opensky-nightly'; detail = body?.on === false ? 'Switched the nightly OpenSky sync off' : 'Switched the nightly OpenSky sync on'; target = ''; break;
       case 'PUT /api/admin/opensky': action = 'settings.opensky'; detail = body?.clientId ? 'Changed the OpenSky API settings' : 'Removed the OpenSky API settings'; target = ''; break;
       case 'POST /api/admin/import':

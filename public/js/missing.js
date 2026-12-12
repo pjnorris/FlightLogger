@@ -29,40 +29,52 @@ function creditText(label, c) {
 
 function runText(r) {
   if (!r) return 'No sync has run yet.';
-  const what = r.trigger === 'schedule' ? 'Nightly sync' : 'Manual sync';
+  const what = (r.trigger === 'schedule' ? 'Nightly sync' : 'Manual sync') + (r.fromDay ? ` from ${fmtDate(r.fromDay)}` : '');
   if (!r.finishedAt) return `${what} started ${when(r.startedAt)}, still running.`;
+  if (r.cancelled) return `${what} cancelled ${when(r.finishedAt)} after ${r.requests} OpenSky ${r.requests === 1 ? 'request' : 'requests'}: ${r.newFlights} new ${r.newFlights === 1 ? 'flight' : 'flights'}, ${r.tracks} ${r.tracks === 1 ? 'track' : 'tracks'} kept.`;
   const parts = [`${what} ${when(r.finishedAt)}: ${r.days} ${r.days === 1 ? 'day' : 'days'} asked for (${r.requests} OpenSky ${r.requests === 1 ? 'request' : 'requests'}), ${r.newFlights} new ${r.newFlights === 1 ? 'flight' : 'flights'}, ${r.tracks} ${r.tracks === 1 ? 'track' : 'tracks'}.`];
+  if (r.error) parts.push('It stopped at the error below.');
   if (r.days === 0 && !r.error) parts.push('Every day was already stored, so no credits were used.');
   return parts.join(' ');
 }
 
 /** The sync panel (on Settings, OpenSky): credits, last run, nightly switch, Sync now and a backfill. */
+const progressText = (s) => (s.cancelling ? 'Cancelling: stopping before the next OpenSky request…'
+  : s.progress ? `Syncing ${s.progress.phase === 'tracks' ? 'tracks' : s.progress.plane + ' ' + fmtDate(s.progress.day)} (${s.progress.done + 1} of ${s.progress.total})…` : 'Syncing…');
+
 function syncPanel(state, redraw) {
-  const { configured, nightly, running, progress, credits, runs, maxBackfillDays } = state;
+  const { configured, nightly, running, credits, runs, maxBackfillDays } = state;
   const last = runs[0];
-  const status = h('p', { class: 'note', role: 'status', 'aria-live': 'polite' },
-    running && progress ? `Syncing ${progress.phase === 'tracks' ? 'tracks' : progress.plane + ' ' + fmtDate(progress.day)} (${progress.done + 1} of ${progress.total})…` : runText(last));
-  const err = last?.error && !running ? h('p', { class: 'err' }, last.error) : null;
+  const status = h('p', { class: 'note', role: 'status', 'aria-live': 'polite' }, running ? progressText(state) : runText(last));
+  const err = last?.error && !last.cancelled && !running ? h('p', { class: 'err' }, last.error) : null;
   const nightlyBox = h('input', { type: 'checkbox', checked: nightly, disabled: !configured, onchange: async (e) => {
     try { await api('/api/admin/missing-flights/nightly', 'PUT', { on: e.target.checked }); toast(e.target.checked ? 'Nightly sync on.' : 'Nightly sync off.'); }
     catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; }
   } });
-  const fromBox = h('input', { type: 'date', class: 'compact', 'aria-label': 'Sync from', max: new Date(Date.now() - 86400000).toISOString().slice(0, 10), min: new Date(Date.now() - maxBackfillDays * 86400000).toISOString().slice(0, 10) });
+  // One-off: never stored, cleared once the sync starts, and the browser may not refill it on reload.
+  const fromBox = h('input', { type: 'date', class: 'compact', 'aria-label': 'Sync from', autocomplete: 'off', value: '', max: new Date(Date.now() - 86400000).toISOString().slice(0, 10), min: new Date(Date.now() - maxBackfillDays * 86400000).toISOString().slice(0, 10) });
   const sync = async (from) => {
     try {
       await api('/api/admin/missing-flights/sync', 'POST', from ? { from } : {});
-      toast('Sync started.');
+      fromBox.value = '';
+      toast(from ? `Fetching from ${fmtDate(from)}, this once.` : 'Sync started.');
       await redraw();
     } catch (e) { toast(e.message, true); }
   };
   return h('section', 'panel',
     h('div', 'bar', h('h2', { class: 'grow' }, 'OpenSky sync'),
-      h('button', { class: 'btn primary', type: 'button', disabled: running || !configured, onclick: () => sync('') }, running ? 'Syncing…' : 'Sync now')),
+      running
+        ? h('button', { class: 'btn danger', type: 'button', disabled: !!state.cancelling, onclick: async (e) => {
+          e.target.disabled = true;
+          try { await api('/api/admin/missing-flights/cancel', 'POST'); toast('Cancelling the sync…'); await redraw(); }
+          catch (x) { toast(x.message, true); await redraw(); }
+        } }, state.cancelling ? 'Cancelling…' : 'Cancel sync')
+        : h('button', { class: 'btn primary', type: 'button', disabled: !configured, onclick: () => sync('') }, 'Sync now')),
     h('div', 'grid credits-grid', creditText('Flight credits left', credits.flights), creditText('Track credits left', credits.tracks)),
     status, err,
     h('label', { class: 'check' }, nightlyBox, 'Sync every night just after midnight (the last 7 days, skipping days already stored)'),
     h('details', null, h('summary', null, 'Fetch older days'),
-      h('p', { class: 'note' }, `Fetch every day from a date up to yesterday, up to ${maxBackfillDays} days back. Days already stored are skipped. Each new day costs about 30 flight credits per aircraft. Tracks are only fetched for flights from the last two days: OpenSky charges much more for older ones.`),
+      h('p', { class: 'note' }, `A one-off: fetch every day from a date up to yesterday, up to ${maxBackfillDays} days back. The date is used for this sync only; Sync now and the nightly sync carry on with the last 7 days. Days already stored are skipped. Each new day costs about 30 flight credits per aircraft. Tracks are only fetched for flights from the last two days: OpenSky charges much more for older ones.`),
       h('div', 'bar', fromBox, h('button', { class: 'btn small', type: 'button', disabled: running || !configured, onclick: () => { if (!fromBox.value) toast('Choose a date.', true); else sync(fromBox.value); } }, 'Fetch from this date'))),
     h('p', { class: 'note' }, 'Sync now asks for the last 7 days (to yesterday, UTC) for each active aircraft, skipping days already stored. OpenSky processes a day a few hours after it ends, so a day is asked for again on the next night before it is treated as final.'));
 }
@@ -74,9 +86,14 @@ function watch(el, redraw) {
     if (!document.body.contains(el)) { clearInterval(poll); return; }
     try {
       const s = await api('/api/admin/missing-flights/status');
-      if (!s.running) { clearInterval(poll); await redraw(); toast('Sync finished.'); return; }
+      if (!s.running) {
+        clearInterval(poll); await redraw();
+        const r = s.runs[0];
+        toast(r?.cancelled ? 'Sync cancelled.' : r?.error ? 'Sync stopped: ' + r.error : 'Sync finished.', !!r?.error && !r.cancelled);
+        return;
+      }
       const st = el.querySelector('[role=status]');
-      if (st && s.progress) st.textContent = `Syncing ${s.progress.phase === 'tracks' ? 'tracks' : s.progress.plane + ' ' + fmtDate(s.progress.day)} (${s.progress.done + 1} of ${s.progress.total})…`;
+      if (st) st.textContent = progressText(s);
     } catch { /* try again */ }
   }, 2000);
 }

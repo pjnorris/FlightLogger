@@ -258,6 +258,9 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
    );`,
   // Bookable: pilots can see, book and log flights on it. Existing aircraft stay bookable.
   `ALTER TABLE planes ADD COLUMN bookable INTEGER NOT NULL DEFAULT 1;`,
+  // The one-off "fetch from" date a run used, and whether an admin cancelled it.
+  `ALTER TABLE opensky_runs ADD COLUMN from_day TEXT NOT NULL DEFAULT '';
+   ALTER TABLE opensky_runs ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;`,
 ];
 /** The schema version at which flight times became UTC. A backup older than this holds local times. */
 export const UTC_TIMES_VERSION = MIGRATIONS.indexOf(convertFlightTimesToUtc) + 1;
@@ -904,22 +907,22 @@ export class Store {
       .map((r) => ({ planeId: r.plane_id, days: r.n, first: r.first, last: r.last }));
   }
 
-  startSkyRun(trigger: string): string {
+  startSkyRun(trigger: string, fromDay = ''): string {
     const id = randomUUID();
-    this.db.prepare('INSERT INTO opensky_runs (id, trigger, started_at) VALUES (?,?,?)').run(id, trigger, nowIso());
+    this.db.prepare('INSERT INTO opensky_runs (id, trigger, started_at, from_day) VALUES (?,?,?,?)').run(id, trigger, nowIso(), fromDay);
     // Keep the last 200 runs.
     this.db.prepare('DELETE FROM opensky_runs WHERE id NOT IN (SELECT id FROM opensky_runs ORDER BY started_at DESC LIMIT 200)').run();
     return id;
   }
 
-  finishSkyRun(id: string, r: { days: number; requests: number; newFlights: number; tracks: number; error: string }) {
-    this.db.prepare('UPDATE opensky_runs SET finished_at = ?, days = ?, requests = ?, new_flights = ?, tracks = ?, error = ? WHERE id = ?')
-      .run(nowIso(), r.days, r.requests, r.newFlights, r.tracks, r.error, id);
+  finishSkyRun(id: string, r: { days: number; requests: number; newFlights: number; tracks: number; error: string; cancelled?: boolean }) {
+    this.db.prepare('UPDATE opensky_runs SET finished_at = ?, days = ?, requests = ?, new_flights = ?, tracks = ?, error = ?, cancelled = ? WHERE id = ?')
+      .run(nowIso(), r.days, r.requests, r.newFlights, r.tracks, r.error, r.cancelled ? 1 : 0, id);
   }
 
   listSkyRuns(limit = 10): SkyRun[] {
     return (this.db.prepare('SELECT * FROM opensky_runs ORDER BY started_at DESC LIMIT ?').all(limit) as any[]).map((r) => ({
-      id: r.id, trigger: r.trigger, startedAt: r.started_at, finishedAt: r.finished_at, days: r.days, requests: r.requests, newFlights: r.new_flights, tracks: r.tracks, error: r.error,
+      id: r.id, trigger: r.trigger, startedAt: r.started_at, finishedAt: r.finished_at, days: r.days, requests: r.requests, newFlights: r.new_flights, tracks: r.tracks, error: r.error, fromDay: r.from_day ?? '', cancelled: !!r.cancelled,
     }));
   }
 
@@ -946,6 +949,6 @@ export interface SkyFlight {
   raw: Record<string, unknown>;
   trackStatus: string; fetchedAt: string;
 }
-export interface SkyRun { id: string; trigger: string; startedAt: string; finishedAt: string | null; days: number; requests: number; newFlights: number; tracks: number; error: string }
+export interface SkyRun { id: string; trigger: string; startedAt: string; finishedAt: string | null; days: number; requests: number; newFlights: number; tracks: number; error: string; fromDay: string; cancelled: boolean }
 
 export interface BackupInfo { version: number; flights: number; bookings: number; users: number; planes: number; lastFlight: string | null }

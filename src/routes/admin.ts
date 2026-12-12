@@ -345,7 +345,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
   const syncState = () => {
     const s = flightSync();
     return {
-      configured: ctx.opensky!.configured(), nightly: s.nightly(), running: s.running, progress: s.progress,
+      configured: ctx.opensky!.configured(), nightly: s.nightly(), running: s.running, cancelling: s.cancelling, progress: s.progress,
       credits: { flights: ctx.opensky!.credits('flights'), tracks: ctx.opensky!.credits('tracks') },
       runs: store.listSkyRuns(10), coverage: store.skyDayStats(), maxBackfillDays: MAX_BACKFILL_DAYS,
     };
@@ -375,6 +375,10 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     if (!ctx.opensky?.configured()) throw new ValidationError('OpenSky is not set up. Add the API keys under Settings, OpenSky.');
     flightSync().start({ trigger: 'manual', from: from || undefined }).catch(() => { /* recorded in the run log */ });
     return c.json(syncState(), 202);
+  });
+  app.post('/api/admin/missing-flights/cancel', (c) => {
+    if (!flightSync().cancel()) return c.json({ error: 'No sync is running.' }, 409);
+    return c.json(syncState());
   });
   app.put('/api/admin/missing-flights/nightly', async (c) => {
     flightSync().setNightly((await c.req.json()).on !== false);

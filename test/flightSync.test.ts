@@ -13,7 +13,7 @@ const T = (iso: string) => Date.parse(iso) / 1000;
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 
 /** OpenSky and hexdb, faked. `flights` maps a UTC day to the rows OpenSky returns for it. */
-function setup(o: { flights?: Record<string, any[]>; flightStatus?: number; track?: (url: string) => Response } = {}) {
+function setup(o: { flights?: Record<string, any[]>; flightStatus?: number; failDay?: string; onFlights?: (day: string) => void; track?: (url: string) => Response } = {}) {
   const store = new Store(':memory:');
   const calls: string[] = [];
   const fetchFn = (async (input: any) => {
@@ -25,7 +25,10 @@ function setup(o: { flights?: Record<string, any[]>; flightStatus?: number; trac
     if (url.includes('/flights/aircraft')) {
       if (o.flightStatus) return new Response('', { status: o.flightStatus, headers: { 'X-Rate-Limit-Retry-After-Seconds': '3600' } });
       const begin = Number(new URL(url).searchParams.get('begin'));
-      const rows = o.flights?.[new Date(begin * 1000).toISOString().slice(0, 10)] ?? [];
+      const day = new Date(begin * 1000).toISOString().slice(0, 10);
+      o.onFlights?.(day);
+      if (day === o.failDay) return new Response('boom', { status: 500 });
+      const rows = o.flights?.[day] ?? [];
       return rows.length ? json(rows, 200, { 'X-Rate-Limit-Remaining': '3000' }) : new Response('', { status: 404, headers: { 'X-Rate-Limit-Remaining': '3000' } });
     }
     if (url.includes('/tracks/all')) return o.track ? o.track(url) : new Response('', { status: 404 });
@@ -115,6 +118,57 @@ test('sync: out of credits stops the run and says so; nothing is marked as store
   assert.equal(r.requests, 0);
   assert.equal(store.skyDay(plane.id, '2026-12-11'), null);
   assert.match(store.listSkyRuns()[0]!.error, /credits have run out/);
+});
+
+test('sync: any error stops the run straight away, with no further days or tracks', async () => {
+  let tracks = 0;
+  const { store, sync, plane, flightCalls } = setup({
+    failDay: '2026-12-09',
+    flights: { '2026-12-08': [row('2026-12-08T10:00:00Z', '2026-12-08T11:00:00Z')] },
+    track: () => { tracks++; return new Response('', { status: 404 }); },
+  });
+  const r = await sync.start({ trigger: 'manual', now: new Date('2026-12-12T09:00:00Z') });
+  assert.deepEqual(flightCalls().map((u) => new Date(Number(new URL(u).searchParams.get('begin')) * 1000).toISOString().slice(0, 10)),
+    ['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09']); // nothing after the failing day
+  assert.match(r.error, /^G-ABCD 2026-12-09: /);
+  assert.equal(r.cancelled, false);
+  assert.equal(tracks, 0, 'no tracks after an error');
+  assert.equal(store.listSkyFlights().length, 1, 'what came before the error is kept');
+  assert.equal(store.skyDay(plane.id, '2026-12-09'), null, 'the failing day is not marked as stored');
+  assert.equal(store.listSkyRuns()[0]!.error, r.error);
+});
+
+test('sync: cancel stops before the next OpenSky request and is recorded', async () => {
+  let n = 0;
+  let sync!: FlightSync;
+  const s = setup({ onFlights: () => { if (++n === 2) assert.equal(sync.cancel(), true); } });
+  sync = s.sync;
+  assert.equal(sync.cancel(), false, 'nothing to cancel');
+  const r = await sync.start({ trigger: 'manual', now: new Date('2026-12-12T09:00:00Z') });
+  assert.equal(s.flightCalls().length, 2);
+  assert.equal(r.cancelled, true);
+  assert.equal(r.requests, 2);
+  const run = s.store.listSkyRuns()[0]!;
+  assert.equal(run.cancelled, true);
+  assert.ok(run.finishedAt);
+  assert.equal(sync.running, false);
+  // The next sync is not affected by the old cancel.
+  const next = await sync.start({ trigger: 'manual', now: new Date('2026-12-12T09:00:00Z') });
+  assert.equal(next.cancelled, false);
+});
+
+test('sync: a fetch-from date is used for that run only', async () => {
+  const { store, sync, flightCalls } = setup();
+  const now = new Date('2026-12-12T21:00:00Z'); // late enough that 11/12 is final
+  const back = await sync.start({ trigger: 'manual', from: '2026-11-20', now });
+  assert.equal(back.requests, 22);
+  assert.equal(store.listSkyRuns()[0]!.fromDay, '2026-11-20');
+  // The next day's sync covers the last 7 days again, not back to 20/11: only the new day is asked for.
+  const before = flightCalls().length;
+  const next = await sync.start({ trigger: 'manual', now: new Date('2026-12-13T21:00:00Z') });
+  assert.equal(next.requests, 1);
+  assert.equal(flightCalls().length - before, 1);
+  assert.equal(store.listSkyRuns()[0]!.fromDay, '');
 });
 
 test('sync: one at a time, and nothing happens without keys', async () => {
