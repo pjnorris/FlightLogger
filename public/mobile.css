@@ -338,3 +338,18 @@ td .row-actions{flex-wrap:nowrap;justify-content:flex-start}
 .userTable td:nth-child(8) .btn{flex:1 1 calc(50% - 8px);min-height:44px}
 .map-addrow{grid-template-columns:1fr 1fr}
 .map-addrow .btn{grid-column:1 / -1}
+.crewRow select.capSel{flex:1 1 100%}
+
+/* Missing flights, phone: date and log status on top, the route across, then times, callsign, aircraft and track */
+.missingTable td[data-label="Date"]{font-family:var(--display);font-size:18px;font-weight:600}
+.missingTable td[data-label="Log"]{order:9;grid-column:1/-1;padding-top:10px;border-top:1px solid var(--line)}
+.missingTable .log-status{justify-content:space-between}
+.missingTable td[data-label="Log"]::before{display:none}
+.missingTable td[data-label="Route"]{font-size:21px;font-weight:600;letter-spacing:.03em}
+.missingTable td[data-label="Seen (UTC)"]{order:4}
+.missingTable td[data-label="Duration"]{order:5;text-align:left}
+.missingTable td[data-label="Callsign"]{order:6}
+.missingTable td[data-label="Aircraft"]{order:7}
+.missingTable td[data-label="Track"]{order:8}
+.missingTable .log-status .btn{flex:0 0 auto}
+.route-live{height:52vh}

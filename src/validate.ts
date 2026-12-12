@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { timeProblem, type Flight } from './calc.ts';
+import { CAPACITIES, timeProblem, type Flight } from './calc.ts';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -32,6 +32,7 @@ export function parseFlight(body: any, id?: string, existing?: Flight): Flight {
     while (names.length && !names[names.length - 1]) names.pop();
     f.crew = names;
   } else f.crew = existing?.crew ?? [];
+  f.capacity = typeof body.capacity === 'string' && body.capacity in CAPACITIES ? body.capacity : (existing?.capacity ?? 'pic');
   f.passengers = Math.max(f.passengers, (f.crew ?? []).slice(0, 3).filter(Boolean).length);
   // Take-offs and landings by day and night. Left as they were if a form does not send them; a new flight starts with one of each by day.
   const count = (k: 'dayTakeoffs' | 'dayLandings' | 'nightTakeoffs' | 'nightLandings', dflt: number) => {
@@ -95,7 +96,7 @@ export function parseLicence(v: unknown): string {
 /** Details recorded about an aircraft: key, label-free validation kind. */
 export const PLANE_DETAILS: Record<string, 'text' | 'date' | 'number'> = {
   manufacturer: 'text', serial: 'text', year: 'number', engine: 'text', propeller: 'text', seats: 'number',
-  typeCode: 'text', aircraftClass: 'text', aircraftMake: 'text', aircraftModel: 'text', engineType: 'text', fuel: 'text', fuelLitres: 'number', mtowKg: 'number', emptyKg: 'number', cruiseKt: 'number',
+  typeCode: 'text', icao24: 'text', aircraftClass: 'text', aircraftMake: 'text', aircraftModel: 'text', engineType: 'text', fuel: 'text', fuelLitres: 'number', mtowKg: 'number', emptyKg: 'number', cruiseKt: 'number',
   insuranceExpiry: 'date', arcExpiry: 'date', notes: 'text',
 };
 
@@ -106,6 +107,11 @@ function parseDetails(raw: any): Record<string, string> {
     if (!v) continue;
     if (kind === 'date' && !DATE.test(v)) throw new ValidationError('Dates must be valid dates.');
     if (kind === 'number' && !(Number.isFinite(Number(v)) && Number(v) >= 0)) throw new ValidationError('Numbers like seats, weights and year must be zero or more.');
+    if (k === 'icao24') {
+      if (!/^[0-9a-f]{6}$/i.test(v)) throw new ValidationError('The Mode S hex code is 6 characters, 0 to 9 and A to F, such as ABC123.');
+      out[k] = v.toLowerCase();
+      continue;
+    }
     out[k] = v;
   }
   return out;
@@ -119,7 +125,7 @@ export function parseService(body: any): { tachoT10: number; doneOn: string; not
   return { tachoT10: t, doneOn, notes: str(body?.notes, 300) };
 }
 
-export function parsePlane(body: any): { registration: string; description: string; ratePence: number; landingPence: number; home: string; active: boolean; details: Record<string, string>; serviceIntervalT10: number; isDefault: boolean } {
+export function parsePlane(body: any): { registration: string; description: string; ratePence: number; landingPence: number; home: string; active: boolean; bookable: boolean; details: Record<string, string>; serviceIntervalT10: number; isDefault: boolean } {
   const registration = str(body?.registration, 12).toUpperCase();
   if (!/^[A-Z0-9-]{2,12}$/.test(registration)) throw new ValidationError('Enter the aircraft registration.');
   const r = int(body?.ratePence), l = int(body?.landingPence);
@@ -129,7 +135,7 @@ export function parsePlane(body: any): { registration: string; description: stri
   const interval = intervalIn;
   const home = str(body?.home, 4).toUpperCase();
   if (!ICAO.test(home)) throw new ValidationError('Home airfield must be an ICAO code.');
-  return { registration, description: str(body?.description, 120), ratePence: r, landingPence: l, home, active: body?.active !== false, details: parseDetails(body?.details), serviceIntervalT10: interval, isDefault: body?.isDefault === true && body?.active !== false };
+  return { registration, description: str(body?.description, 120), ratePence: r, landingPence: l, home, active: body?.active !== false, bookable: body?.bookable !== false, details: parseDetails(body?.details), serviceIntervalT10: interval, isDefault: body?.isDefault === true && body?.active !== false };
 }
 
 export function parseMaintenance(body: any): { title: string; dueDate: string; dueTachoT10: number | null; notes: string } {

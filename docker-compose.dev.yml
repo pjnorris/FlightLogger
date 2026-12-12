@@ -1,0 +1,25 @@
+# Development instance with live reload, next to the production one.
+#   docker compose -f docker-compose.dev.yml up -d      start (http://<host>:3100; stop the production container first, it uses the same port)
+#   docker compose -f docker-compose.dev.yml logs -f    logs (first run prints the admin password)
+#   docker compose -f docker-compose.dev.yml down       stop
+# It runs the source in this folder: a change in src/ restarts the server, a change in public/ reloads open browser tabs.
+# It uses the same database as production (data/flightlogger.db), so never run both at once.
+name: flightlogger-dev
+services:
+  app:
+    image: node:24.11.0-bookworm-slim
+    container_name: flightlogger-dev
+    restart: unless-stopped # comes back after a reboot, so the nightly OpenSky sync keeps running
+    working_dir: /app
+    command: npm run dev
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${DEV_PORT:-3100}:3000"
+    environment:
+      TZ: ${TZ:-Europe/London}
+      PORT: 3000
+      DB_PATH: /app/data/flightlogger.db
+      BACKUP_DIR: /app/backups
+      HOME: /tmp
+    volumes:
+      - ./:/app

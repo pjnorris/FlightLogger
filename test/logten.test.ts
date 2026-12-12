@@ -113,3 +113,12 @@ test('a mapping must use known fields and data of a fitting kind', () => {
   assert.throws(() => cleanMapping([]), /not valid/);
   assert.ok(SOURCES.length > 20);
 });
+test('the flight type decides which LogTen time field holds the flight time', () => {
+  const at = (capacity?: string) => logtenEntity(flight({ capacity }), { registration: 'G-ABCD' });
+  assert.equal(at().flight_pic, '0:31');
+  assert.equal(at('dualReceived').flight_dualReceived, '0:31'); assert.equal(at('dualReceived').flight_pic, undefined);
+  assert.equal(at('dualGiven').flight_dualGiven, '0:31'); assert.equal(at('dualGiven').flight_pic, '0:31');
+  assert.equal(at('sic').flight_sic, '0:31'); assert.equal(at('sic').flight_pic, undefined);
+  assert.equal(at('p1us').flight_p1us, '0:31');
+  assert.equal(at('dualReceived').flight_totalTime, '0:31');
+});

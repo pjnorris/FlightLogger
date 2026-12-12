@@ -170,7 +170,7 @@ function importAircraft(store: Store, text: string, commit: boolean): ImportResu
       const rate = money(r.get('hourly rate')), landing = money(r.get('landing fee'));
       if (!Number.isFinite(rate) || !Number.isFinite(landing)) throw new ValidationError('The hourly rate and landing fee must be amounts.');
       const interval = Math.round(Number(r.get('service interval (h)') || '50') * 10);
-      const body = parsePlane({ registration: reg, description: r.get('description'), ratePence: rate, landingPence: landing, home: r.get('home airfield'), active: !/^(n|no|false|0)$/i.test(r.get('active')), isDefault: yes(r.get('default')), serviceIntervalT10: interval, details });
+      const body = parsePlane({ registration: reg, description: r.get('description'), ratePence: rate, landingPence: landing, home: r.get('home airfield'), active: !/^(n|no|false|0)$/i.test(r.get('active')), bookable: !/^(n|no|false|0)$/i.test(r.get('bookable')), isDefault: yes(r.get('default')), serviceIntervalT10: interval, details });
       const lastDate = dateOf(r.get('last service date')), lastTacho = r.get('last service tacho');
       const service = lastDate && lastTacho !== '' && Number.isFinite(Number(lastTacho)) ? { tachoT10: Math.round(Number(lastTacho) * 10), doneOn: lastDate } : null;
       const old = planes.find((p) => p.registration.toLowerCase() === reg.toLowerCase());
@@ -185,6 +185,7 @@ function importAircraft(store: Store, text: string, commit: boolean): ImportResu
         const cmp = (label: string, a: unknown, b: unknown) => { if (String(a) !== String(b)) diffs.push(`${label}: ${a === '' || a == null ? 'blank' : a} → ${b === '' || b == null ? 'blank' : b}`); };
         cmp('description', old.description, body.description); cmp('home', old.home, body.home);
         cmp('active', old.active ? 'yes' : 'no', body.active ? 'yes' : 'no'); cmp('default', old.isDefault ? 'yes' : 'no', body.isDefault ? 'yes' : 'no');
+        cmp('bookable', old.bookable ? 'yes' : 'no', body.bookable ? 'yes' : 'no');
         cmp('hourly rate', (old.ratePence / 100).toFixed(2), (body.ratePence / 100).toFixed(2)); cmp('landing fee', (old.landingPence / 100).toFixed(2), (body.landingPence / 100).toFixed(2));
         cmp('service interval', old.serviceIntervalT10 / 10, body.serviceIntervalT10 / 10);
         for (const [k, label] of DETAIL_COLUMNS) cmp(label.toLowerCase(), old.details[k] ?? '', body.details[k] ?? '');

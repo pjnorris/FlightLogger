@@ -243,7 +243,7 @@ function renderCrew() {
     h('div', 'crewRow picRow', h('span', 'crewTag pic', 'PIC'),
       h('input', { id: 'f-pic', type: 'text', maxlength: '60', value: picName || pilot || '', placeholder: 'Pilot in command', 'aria-label': 'Person 1, pilot in command (PIC)', autocomplete: 'off',
         oninput: (e) => { picName = e.target.value.trim() === (pilot || '') ? '' : e.target.value; } })),
-    h('div', 'crewRow', h('label', { class: 'paxLabel', for: 'f-passengers' }, 'Passengers (not counting the PIC)'), paxInput()),
+    h('div', 'crewRow', h('label', { class: 'paxLabel', for: 'f-passengers' }, 'Passengers'), paxInput(), h('label', { class: 'paxLabel', for: 'f-capacity' }, 'Flight type'), capacitySelect()),
     ...[1, 2, 3].map((n, i) => {
       const input = h('input', {
         type: 'text', maxlength: '60', placeholder: `Passenger ${n} name`, 'aria-label': `Passenger ${n}`, autocomplete: 'off', value: crewNames[i] ?? '',
@@ -296,6 +296,14 @@ function syncPassengers() {
   const i = $('#f-passengers'); if (i) i.value = String(passengers);
   countCrew();
 }
+const CAPACITIES = { pic: 'PIC', dualReceived: 'Dual received', dualGiven: 'Dual given (instructing)', sic: 'SIC', p1us: 'PIC under supervision' };
+let capacity = 'pic';
+function capacitySelect() {
+  const s = h('select', { id: 'f-capacity', class: 'capSel', 'aria-label': 'Flight type: what you are flying as', onchange: (e) => { capacity = e.target.value; updatePreview(); } },
+    ...Object.entries(CAPACITIES).map(([k, v]) => h('option', { value: k }, v)));
+  s.value = capacity;
+  return s;
+}
 function paxInput() {
   const i = h('input', { id: 'f-passengers', type: 'number', min: '0', max: '20', step: '1', value: String(passengers), class: 'pax', readonly: true, tabindex: '-1', 'aria-label': 'Number of passengers, counted from the names' });
   return i;
@@ -330,7 +338,7 @@ function readForm(f) {
     planeId: f.plane.value, date: f.date.value, from: airfieldCode(f.from.value), to: airfieldCode(f.to.value),
     off: f.off.value, on: f.on.value, takeoff: f.takeoff.value, land: f.land.value,
     tachoStart: parseTenths(f.start.value), tachoEnd: parseTenths(f.end.value),
-    passengers, crew: [...crewNames.map((n) => n.trim()), picName.trim()],
+    passengers, capacity, crew: [...crewNames.map((n) => n.trim()), picName.trim()],
     dayTakeoffs: count(f.dayTo.value), dayLandings: count(f.dayLd.value), nightTakeoffs: count(f.nightTo.value), nightLandings: count(f.nightLd.value),
   };
   if (admin) {
@@ -395,7 +403,7 @@ function updatePreview() {
   const item = (label, val) => p.append(h('div', 'pv', h('span', null, label), h('b', null, val)));
   const d = derive({ ...v, landings: v.landings ?? 0 }, { ratePence: v.ratePence ?? 0, landingPence: v.landingPence ?? 0 });
   if (v.kind !== 'maintenance') {
-    item('PIC', hhmm(d.block)); // the pilot flies the whole block time
+    item(CAPACITIES[capacity] || 'PIC', hhmm(d.block)); // the pilot flies the whole block time
     const nt = nightMinutes(v, airfieldPositions());
     item('Day', nt == null || d.block == null ? '–' : hhmm(Math.max(0, d.block - nt))); // PIC minus night
     item('Night', nt == null ? 'unknown airfield' : hhmm(nt));
@@ -450,7 +458,10 @@ export function openEditor(id, preset = null) {
   $('#delBtn').hidden = !id; $('#delBtn').textContent = 'Delete flight';
   $('#err').textContent = '';
 
-  f.plane.replaceChildren(...(admin && (old || preset?.planeId) ? S.planes : activePlanes()).map((p) => h('option', { value: p.id }, p.registration + (p.description ? ' – ' + p.description : ''))));
+  // Bookable aircraft, plus (for an admin) the one this flight is already on, or the one Missing flights chose.
+  const keep = admin ? old?.planeId ?? preset?.planeId : null;
+  const choices = [...activePlanes(), ...S.planes.filter((p) => p.id === keep && !activePlanes().includes(p))];
+  f.plane.replaceChildren(...choices.map((p) => h('option', { value: p.id }, p.registration + (p.description ? ' – ' + p.description : ''))));
   f.user.replaceChildren(...(admin ? S.users.filter((u) => u.status === 'active' || u.id === old?.userId) : []).map((u) => h('option', { value: u.id }, u.name)));
   f.plane.disabled = !admin && !!id;
 
@@ -467,15 +478,19 @@ export function openEditor(id, preset = null) {
   f.takeoff.value = old ? old.takeoff ?? '' : def.takeoff; f.land.value = old ? old.land ?? '' : def.land;
   f.start.value = old ? tenthsStr(old.tachoStart) : tenthsStr(lastTacho(f.plane.value));
   f.end.value = old ? tenthsStr(old.tachoEnd) : '';
-  if (preset) { // e.g. filling a tacho gap: the readings are known, the times are not
+  if (preset) { // e.g. filling a tacho gap (readings known, times not) or a flight OpenSky saw (times and airfields known)
     if (preset.date) f.date.value = preset.date;
     if (preset.tachoStart != null) { f.start.value = tenthsStr(preset.tachoStart); startTouched = true; }
     if (preset.tachoEnd != null) f.end.value = tenthsStr(preset.tachoEnd);
-    f.off.value = f.on.value = f.takeoff.value = f.land.value = '';
+    if (preset.from) f.from.value = airfieldLabel(preset.from);
+    if (preset.to) f.to.value = airfieldLabel(preset.to);
+    f.off.value = preset.off ?? ''; f.on.value = preset.on ?? '';
+    f.takeoff.value = preset.takeoff ?? ''; f.land.value = preset.land ?? '';
   }
   f.kind.value = old?.kind ?? preset?.kind ?? 'flight';
   f.notes.value = old?.notes ?? preset?.notes ?? '';
   passengers = old?.passengers ?? preset?.passengers ?? 0;
+  capacity = old?.capacity in CAPACITIES ? old.capacity : 'pic';
   crewNames = [0, 1, 2].map((i) => old?.crew?.[i] ?? '');
   picName = old?.crew?.[3] ?? '';
   extraPax = Math.max(0, passengers - named()); // an older flight's unnamed passengers stay counted

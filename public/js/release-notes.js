@@ -7,8 +7,23 @@
  */
 export const RELEASE_NOTES = [
   {
+    date: '2026-12-12',
+    new: [
+      'New Missing flights page (administrators): every flight OpenSky saw the club\'s aircraft make, stored so each day is fetched only once, and checked against the log. Flights nobody logged show as Not logged with an Add flight button that fills in the date, airfields and times. Recent flights have a Route button with an interactive map of the path flown: Map and Satellite views, drag and pinch on a phone or drag and scroll with a mouse, and an altitude chart that shows on the map where the aircraft was as you move along it. A sync runs every night just after midnight. Its controls are on Settings, OpenSky: switch the nightly sync off, Sync now, Fetch older days (up to 62 days back), the flight and track credits left, and what the last sync did.',
+      'Settings, Aircraft: a Mode S hex code for each aircraft, used by OpenSky. Left blank, it is looked up from the registration and saved.',
+      'Settings, Aircraft: a Bookable tick box. Untick it for an aircraft you only track: it leaves the calendar, the flight editor and the header for everyone, and pilots cannot book it or log flights on it. Administrators can still log one of its flights from Missing flights, and the OpenSky sync still covers it. Existing aircraft stay bookable. The aircraft CSV export and import have a Bookable column.',
+      'Settings, OpenSky: store the OpenSky Network API client id and secret (pasting the downloaded credentials.json fills both). The secret is kept encrypted and never shown again. Once saved, the keys are hidden and an Edit API keys button at the bottom of the page shows them again.',
+      'Settings, OpenSky has a test box: enter a registration or a 6-digit hex code and a day, or a period of up to 62 days (with Yesterday, Last 7 days, This month and Last month buttons), to list the flights OpenSky saw, with date, callsign, estimated airfields, local times, duration and the total. Under it, the OpenSky credits left (as of the last answer), what the lookup used, and when you can try again if they run out. A registration is turned into its hex code with hexdb.io.',
+    ],
+    todo: [
+      'Use OpenSky to suggest a pilot\'s times and airfields when they log a flight.',
+      'A badge on Missing flights with the number of flights not in the log.',
+    ],
+  },
+  {
     date: '2026-12-03',
     new: [
+      'Each flight has a Flight type (PIC, Dual received, Dual given, SIC or PIC under supervision), next to Passengers (no longer "Passengers (not counting the PIC)"), and it is a column in the CSV export and import. The summary tile and the time sent to LogTen follow it: PIC, Dual received, Dual given, SIC or P1US time goes to the matching LogTen field.',
       'Settings, LogTen shows the field list straight away, with no need to press Load.',
       'LogTen mappings gain Pilot flying (flight_pilotFlyingCapacity) and Landing capacity (flight_landingCapacity), plus fixed values 1 and 0 to put in them. Pilot flying is sent as 1 by default.',
       'Send to LogTen has a "Show what is being sent" panel listing every LogTen field and value in the flight, where each came from, and any mapped field left out because there was no data. Passengers go to LogTen\'s Custom crew 1 to 3 fields: LogTen\'s API has no passenger-name fields (only a passenger count), so flight_selectedPax1 to 3 are not offered.',

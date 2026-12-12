@@ -2,6 +2,8 @@ import type { Context, MiddlewareHandler } from 'hono';
 import type { Store, UserRec } from './db.ts';
 import type { Flight } from './calc.ts';
 import type { Mailer } from './mail.ts';
+import type { OpenSky } from './opensky.ts';
+import type { FlightSync } from './flightSync.ts';
 import type { Sessions, Throttle } from './auth.ts';
 
 export interface Ctx {
@@ -9,6 +11,10 @@ export interface Ctx {
   today?: () => string;
   store: Store;
   mailer: Mailer;
+  /** OpenSky Network lookups (Settings, OpenSky). Absent in tests that do not need it. */
+  opensky?: OpenSky;
+  /** The nightly OpenSky sync behind Missing flights. Absent in tests that do not need it. */
+  flightSync?: FlightSync;
   sessions: Sessions;
   throttle: Throttle;
   secureCookie: boolean;
@@ -42,7 +48,7 @@ export function publicUser(u: UserRec) {
 export function publicFlight(f: Flight) {
   return {
     id: f.id, planeId: f.planeId, userId: f.userId, date: f.date, from: f.from, to: f.to,
-    off: f.off, on: f.on, takeoff: f.takeoff, land: f.land, tachoStart: f.tachoStart, tachoEnd: f.tachoEnd, kind: f.kind, passengers: f.passengers ?? 0,
+    off: f.off, on: f.on, takeoff: f.takeoff, land: f.land, tachoStart: f.tachoStart, tachoEnd: f.tachoEnd, kind: f.kind, passengers: f.passengers ?? 0, capacity: f.capacity ?? 'pic',
     dayTakeoffs: f.dayTakeoffs ?? 1, dayLandings: f.dayLandings ?? 1, nightTakeoffs: f.nightTakeoffs ?? 0, nightLandings: f.nightLandings ?? 0,
   };
 }

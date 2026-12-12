@@ -1,5 +1,5 @@
 /* CSV import: accepts this app's own export, the sheet's CSV download, and the seed format. */
-import { parsePence, parseTenths, type Flight } from './calc.ts';
+import { CAPACITIES, parsePence, parseTenths, type Flight } from './calc.ts';
 
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -34,8 +34,19 @@ const ALIASES: Record<string, string> = {
   paid: 'paidOn', 'paid on': 'paidOn', 'paid date': 'paidOn',
   transferred: 'paid', 'amount transferred': 'paid', 'amount paid': 'paid',
   times: 'times', 'day take offs': 'dayTo', 'day landings': 'dayLd', 'night take offs': 'nightTo', 'night landings': 'nightLd',
-  'hourly rate': 'rate', 'landing fee rate': 'landingRate', type: 'kind', notes: 'notes', aircraft: 'plane', pilot: 'pilot', passengers: 'passengers',
+  'hourly rate': 'rate', 'landing fee rate': 'landingRate', type: 'kind', notes: 'notes', aircraft: 'plane', pilot: 'pilot', passengers: 'passengers', 'flight type': 'capacity', capacity: 'capacity', 'flying as': 'capacity',
 };
+
+/** A flight type as written in a file: its name (PIC, Dual received...) or key, ignoring case and punctuation. Unknown or blank means PIC. */
+function capacityOf(v: string): string {
+  const t = v.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (/^(dualrcvd|dualrec|dualreceived|dual|student)/.test(t)) return 'dualReceived';
+  if (/^(dualgiven|instruct)/.test(t)) return 'dualGiven';
+  if (/^(p1us|picus|picunder)/.test(t)) return 'p1us';
+  if (/^sic/.test(t)) return 'sic';
+  for (const k of Object.keys(CAPACITIES)) if (t === k.toLowerCase()) return k;
+  return 'pic';
+}
 
 function dateOf(v: string): string | null {
   const t = v.trim();
@@ -104,6 +115,7 @@ export function importFlights(text: string, defaultHome = ''): { rows: ImportRow
         date: t.date, from, to, off: t.off, on: t.on, takeoff: t.takeoff, land: t.land,
         tachoStart: start, tachoEnd: end, landings: kind === 'maintenance' ? 0 : landings, paidOn: kind === 'maintenance' ? '' : paidOn ?? '', paidPence: kind === 'maintenance' ? null : paid,
         kind, notes: get('notes').slice(0, 300),
+        ...('capacity' in cols ? { capacity: capacityOf(get('capacity')) } : {}),
         passengers: Math.min(20, Math.max(0, Math.round(Number(get('passengers'))) || 0)),
         ...(['dayTo', 'dayLd', 'nightTo', 'nightLd'].some((k) => k in cols) ? {
           dayTakeoffs: count('dayTo'), dayLandings: count('dayLd'), nightTakeoffs: count('nightTo'), nightLandings: count('nightLd'),

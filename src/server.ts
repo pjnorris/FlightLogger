@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Store } from './db.ts';
 import { Sessions, Throttle } from './auth.ts';
 import { Mailer } from './mail.ts';
+import { OpenSky } from './opensky.ts';
+import { FlightSync } from './flightSync.ts';
 import { runBackup } from './backup.ts';
 import { createApp } from './app.ts';
 import { ensureAdmin, ensureSecret } from './bootstrap.ts';
@@ -30,8 +32,12 @@ if (generatedPassword) {
 const backupDir = env.BACKUP_DIR ?? join(ROOT, 'backups');
 const backupKeep = Number(env.BACKUP_KEEP ?? 14);
 
+const opensky = new OpenSky(store, secret);
+const flightSync = new FlightSync(store, opensky);
+console.log('OpenSky nightly sync next at', flightSync.scheduleNightly().toString());
+
 const app = createApp({
-  store, mailer: new Mailer(store, secret), sessions: new Sessions(secret), throttle: new Throttle(),
+  store, mailer: new Mailer(store, secret), opensky, flightSync, sessions: new Sessions(secret), throttle: new Throttle(),
   secureCookie: env.COOKIE_SECURE === '1', backupDir, backupKeep,
   publicDir: join(ROOT, 'public'), srcDir: SRC, devReload: env.DEV_RELOAD === '1',
 });

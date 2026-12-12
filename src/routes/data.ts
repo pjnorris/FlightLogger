@@ -107,10 +107,10 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
       return last < 0 ? null : last + p.serviceIntervalT10;
     };
     const planes = store.listPlanes()
-      .filter((p) => admin || p.active)
+      .filter((p) => admin || (p.active && p.bookable))
       .map((p) => ({ ...p, serviceDueT10: dueAt(p) }))
       // Rates are costs: standard users do not get them.
-      .map((p) => (admin ? p : { id: p.id, registration: p.registration, description: p.description, home: p.home, active: p.active, isDefault: p.isDefault, serviceDueT10: p.serviceDueT10 }));
+      .map((p) => (admin ? p : { id: p.id, registration: p.registration, description: p.description, home: p.home, active: p.active, bookable: p.bookable, isDefault: p.isDefault, serviceDueT10: p.serviceDueT10 }));
     const allUsers = store.listUsers();
     const users = allUsers
       .filter((u) => u.status === 'active' || u.status === 'disabled')
@@ -128,9 +128,11 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
   });
 
   /* ---------- flights ---------- */
-  const activePlane = (id: string | undefined) => {
+  const activePlane = (id: string | undefined, admin: boolean) => {
     const p = id ? store.getPlane(id) : null;
     if (!p || !p.active) throw new ValidationError('Choose an active aircraft.');
+    // Pilots only fly bookable aircraft; an admin can still log a flight on one that is not.
+    if (!admin && !p.bookable) throw new ValidationError('That aircraft is not bookable.');
     return p;
   };
 
@@ -148,7 +150,7 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     const me = c.get('user');
     const admin = me.role === 'admin';
     const f = parseFlight(await c.req.json());
-    const plane = activePlane(f.planeId);
+    const plane = activePlane(f.planeId, admin);
     f.planeId = plane.id;
     if (admin && f.userId) {
       const pilot = store.getUser(f.userId);
@@ -176,7 +178,7 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     if (!admin && old.userId !== me.id) return c.json({ error: 'You can only change your own flights.' }, 403);
     const f = parseFlight(await c.req.json(), id, old);
     if (admin) {
-      if (f.planeId && f.planeId !== old.planeId) activePlane(f.planeId);
+      if (f.planeId && f.planeId !== old.planeId) activePlane(f.planeId, admin);
       if (f.userId && f.userId !== old.userId) {
         const pilot = store.getUser(f.userId);
         if (!pilot || pilot.status !== 'active') throw new ValidationError('Choose an active pilot.');
@@ -225,9 +227,10 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     return c.json({ bookings: me.role === 'admin' ? all : all.filter((b) => b.userId === me.id || b.instructorId === me.id) });
   });
 
-  const checkBooking = (planeId: string, start: string, end: string, ignoreId?: string) => {
+  const checkBooking = (planeId: string, start: string, end: string, ignoreId?: string, admin = false) => {
     const plane = store.getPlane(planeId);
     if (!plane || !plane.active) throw new ValidationError('Choose an active aircraft.');
+    if (!admin && !plane.bookable) throw new ValidationError('That aircraft is not bookable.');
     const block = store.blockConflict(planeId, start, end);
     if (block) throw new HttpError(409, `${plane.registration} is unavailable then${block.reason ? ` (${block.reason})` : ''}.`);
     const clash = store.bookingConflict(planeId, start, end, ignoreId);
@@ -271,7 +274,7 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     const me = c.get('user');
     const b = parseBooking(await c.req.json());
     if (b.start < todayStart()) throw new ValidationError('A booking cannot start before today.');
-    checkBooking(b.planeId, b.start, b.end);
+    checkBooking(b.planeId, b.start, b.end, undefined, me.role === 'admin');
     if (me.role !== 'admin') b.kind = 'booking'; // only admins can block the aircraft for maintenance
     const owner = bookingOwner(me, b.userId);
     const booking = { id: randomUUID(), ...b, userId: owner, instructorId: checkPeople(b.kind, owner, b.instructorId, b.start, b.end) };
@@ -287,7 +290,7 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     if (old.end <= todayStart()) throw new ValidationError(PAST);
     const b = parseBooking(await c.req.json());
     if (b.start !== old.start && b.start < todayStart()) throw new ValidationError('A booking cannot start before today.');
-    checkBooking(b.planeId, b.start, b.end, old.id);
+    checkBooking(b.planeId, b.start, b.end, old.id, me.role === 'admin');
     if (me.role !== 'admin') b.kind = old.kind;
     const owner = me.role === 'admin' ? bookingOwner(me, b.userId || old.userId) : old.userId;
     const booking = { id: old.id, ...b, userId: owner, instructorId: checkPeople(b.kind, owner, b.instructorId, b.start, b.end, old.id) };

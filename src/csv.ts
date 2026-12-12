@@ -1,5 +1,5 @@
 import type { Booking, Plane, Service } from './db.ts';
-import { buildLedger, derive, fmtTenths, fmtDate, hhmm, isMaintenance, type Flight, type LedgerRow, type Settings } from './calc.ts';
+import { CAPACITIES, buildLedger, derive, fmtTenths, fmtDate, hhmm, isMaintenance, type Flight, type LedgerRow, type Settings } from './calc.ts';
 
 export const cell = (v: unknown) => {
   const s = v == null ? '' : String(v);
@@ -11,7 +11,7 @@ export interface Names { plane: (id?: string) => string; user: (id?: string) => 
 
 /** Same columns as the sheet, plus aircraft, pilot and the rates each flight was charged at. */
 export function exportCsv(flights: Flight[], fallback: Settings, names: Names): string {
-  const head = ['Date', 'From', 'To', 'Off Blocks', 'On Blocks', 'LogBook', 'Take Off', 'Landing', 'Airborne', 'Start', 'End', 'Tacho', 'Cost', 'Landings', 'Total', 'Paid', 'Transferred', 'Difference', 'Aircraft', 'Pilot', 'Hourly rate', 'Landing fee rate', 'Type', 'Notes', 'On board', 'Passengers', 'Day take-offs', 'Day landings', 'Night take-offs', 'Night landings', 'Times'];
+  const head = ['Date', 'From', 'To', 'Off Blocks', 'On Blocks', 'LogBook', 'Take Off', 'Landing', 'Airborne', 'Start', 'End', 'Tacho', 'Cost', 'Landings', 'Total', 'Paid', 'Transferred', 'Difference', 'Aircraft', 'Pilot', 'Hourly rate', 'Landing fee rate', 'Type', 'Notes', 'On board', 'Passengers', 'Day take-offs', 'Day landings', 'Night take-offs', 'Night landings', 'Times', 'Flight type'];
   const lines = [head.join(',')];
   // Each pilot has their own running balance.
   const byPilot = new Map<string, Flight[]>();
@@ -28,7 +28,7 @@ export function exportCsv(flights: Flight[], fallback: Settings, names: Names): 
       f.paidPence == null ? '' : pounds(f.paidPence), pounds(r.balPence),
       names.plane(f.planeId), names.user(f.userId), pounds(f.ratePence ?? fallback.ratePence), pounds(f.landingPence ?? fallback.landingPence),
       isMaintenance(f) ? 'Maintenance' : 'Flight', f.notes ?? '', 1 + (f.passengers ?? 0), f.passengers ?? 0,
-      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, 'UTC', // flight times are UTC
+      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, 'UTC', CAPACITIES[f.capacity ?? 'pic'] ?? 'PIC', // flight times are UTC
     ].map(cell).join(','));
   }
   return lines.join('\n') + '\n';
@@ -61,14 +61,14 @@ export function exportSettingsCsv(rows: { setting: string; value: string }[]): s
 
 /** One row per aircraft: its settings, the recorded details and the latest service. */
 export function exportPlanesCsv(planes: Plane[], services: Service[]): string {
-  const head = ['Registration', 'Description', 'Home airfield', 'Active', 'Default', 'Hourly rate', 'Landing fee', 'Service interval (h)',
+  const head = ['Registration', 'Description', 'Home airfield', 'Active', 'Default', 'Hourly rate', 'Landing fee', 'Service interval (h)', 'Bookable',
     ...DETAIL_COLUMNS.map(([, l]) => l), 'Last service date', 'Last service tacho', 'Next service due at', 'Services recorded'];
   const lines = [head.join(',')];
   for (const p of planes) {
     const mine = services.filter((s) => s.planeId === p.id);
     const last = mine.reduce<Service | null>((a, s) => (!a || s.tachoT10 > a.tachoT10 ? s : a), null);
     lines.push([
-      p.registration, p.description, p.home, p.active ? 'Yes' : 'No', p.isDefault ? 'Yes' : 'No', pounds(p.ratePence), pounds(p.landingPence), fmtTenths(p.serviceIntervalT10),
+      p.registration, p.description, p.home, p.active ? 'Yes' : 'No', p.isDefault ? 'Yes' : 'No', pounds(p.ratePence), pounds(p.landingPence), fmtTenths(p.serviceIntervalT10), p.bookable ? 'Yes' : 'No',
       ...DETAIL_COLUMNS.map(([k]) => (/Expiry$/.test(k) && p.details[k] ? fmtDate(p.details[k]!) : p.details[k] ?? '')),
       last ? fmtDate(last.doneOn) : '', last ? fmtTenths(last.tachoT10) : '', last ? fmtTenths(last.tachoT10 + p.serviceIntervalT10) : '', mine.length,
     ].map(cell).join(','));

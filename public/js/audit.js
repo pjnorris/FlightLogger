@@ -16,7 +16,7 @@ const LABELS = {
   'aircraft.create': 'Aircraft added', 'aircraft.update': 'Aircraft changed', 'aircraft.delete': 'Aircraft deleted',
   'aircraft.service-create': 'Service recorded', 'aircraft.service-update': 'Service changed', 'aircraft.service-delete': 'Service deleted',
   'aircraft.maintenance-create': 'Maintenance item added', 'aircraft.maintenance-update': 'Maintenance item changed', 'aircraft.maintenance-delete': 'Maintenance item deleted',
-  'settings.general': 'General settings changed', 'settings.smtp': 'Email settings changed', 'settings.smtp-test': 'Test email sent', 'settings.logten-mapping': 'LogTen field mappings changed',
+  'settings.general': 'General settings changed', 'settings.smtp': 'Email settings changed', 'settings.smtp-test': 'Test email sent', 'settings.opensky': 'OpenSky settings changed', 'settings.opensky-sync': 'OpenSky sync started', 'settings.opensky-nightly': 'Nightly OpenSky sync changed', 'settings.logten-mapping': 'LogTen field mappings changed',
   'data.import': 'Flights imported', 'data.backup': 'Backup made', 'data.backup-upload': 'Backup uploaded', 'data.restore': 'Backup restored',
   'data.backup-download': 'Backup downloaded', 'data.export': 'Data exported', 'data.logbook': 'Logbook CSV exported',
 };

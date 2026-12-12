@@ -13,10 +13,21 @@ es.onopen = () => { if (dropped) location.reload(); };
 export function devReload(app: Hono<any>, publicDir: string): (html: string) => string {
   const clients = new Set<() => void>();
   let timer: NodeJS.Timeout | undefined;
-  watch(publicDir, { recursive: true }, () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => clients.forEach((f) => f()), 80);
-  }).unref();
+  // A file the server cannot read appearing in public/ (an editor's or sed's temporary file owned by another user)
+  // makes the watcher emit an error. Unhandled, that stopped the server; now the watcher just starts again.
+  const start = () => {
+    const w = watch(publicDir, { recursive: true }, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => clients.forEach((f) => f()), 80);
+    });
+    w.on('error', (e) => {
+      console.warn('Live reload: watching public/ failed (' + (e as Error).message + '), starting again.');
+      w.close();
+      setTimeout(start, 1000).unref();
+    });
+    w.unref();
+  };
+  start();
 
   app.get('/__reload.js', (c) => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(CLIENT); });
   app.get('/__reload', (c) => streamSSE(c, async (stream) => {

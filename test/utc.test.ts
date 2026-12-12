@@ -80,11 +80,16 @@ test('CSV import takes the times in the file as UTC, with or without the Times c
 });
 
 test('the export marks its times as UTC and round-trips through the import', () => {
-  const f = { id: 'x', date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '10:16', on: '10:47', takeoff: '10:23', land: '10:45', tachoStart: 12981, tachoEnd: 12986, landings: 0, paidOn: '', paidPence: null, planeId: 'p', userId: 'u', dayLandings: 2, nightLandings: 1 };
+  const f = { id: 'x', date: '2026-06-07', from: 'EGLK', to: 'EGHO', off: '10:16', on: '10:47', takeoff: '10:23', land: '10:45', tachoStart: 12981, tachoEnd: 12986, landings: 0, paidOn: '', paidPence: null, planeId: 'p', userId: 'u', dayLandings: 2, nightLandings: 1, capacity: 'dualReceived' };
   const csv = exportCsv([f], { ratePence: 18000, landingPence: 2400, home: 'EGLK' }, { plane: () => 'G-ABCD', user: () => 'Pat' });
   const back = importFlights(csv).rows[0]!.flight!;
   assert.deepEqual([back.date, back.off, back.on, back.takeoff, back.land], ['2026-06-07', '10:16', '10:47', '10:23', '10:45']);
   assert.deepEqual([back.dayTakeoffs, back.dayLandings, back.nightTakeoffs, back.nightLandings], [1, 2, 0, 1]);
+  assert.match(csv, /Dual received/);
+  assert.equal(back.capacity, 'dualReceived');
+  const base = 'Date,From,To,Off Blocks,On Blocks,Start,End,Flight type\n2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,';
+  for (const [v, k] of [['Dual Rcvd', 'dualReceived'], ['instructing', 'dualGiven'], ['SIC', 'sic'], ['P1US', 'p1us'], ['PIC', 'pic'], ['', 'pic'], ['whatever', 'pic']]) assert.equal(importFlights(base + v).rows[0]!.flight!.capacity, k, v);
+  assert.equal('capacity' in importFlights('Date,From,To,Off Blocks,On Blocks,Start,End\n2026-01-01,EGLK,EGLK,10:00,11:00,10:05,10:55,1000.0,1001.0,0,,').rows[0]!.flight!, false);
 });
 
 import { nightMinutes, sunTimes } from '../src/calc.ts';

@@ -117,6 +117,8 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   // Names of everyone on board besides the pilot, as a JSON array.
   `ALTER TABLE flights ADD COLUMN crew TEXT NOT NULL DEFAULT '[]';`,
   `ALTER TABLE flights ADD COLUMN passengers INTEGER NOT NULL DEFAULT 0;`,
+  // What the pilot flew as: pic, dualReceived, dualGiven, sic or p1us.
+  `ALTER TABLE flights ADD COLUMN capacity TEXT NOT NULL DEFAULT 'pic';`,
   // Aircraft details (a JSON object of named fields), the service interval, and a history of services.
   `ALTER TABLE planes ADD COLUMN details TEXT NOT NULL DEFAULT '{}';
    ALTER TABLE planes ADD COLUMN service_interval_t10 INTEGER NOT NULL DEFAULT 500;
@@ -216,6 +218,46 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
    );`,
   // Flight times are recorded in UTC from now on; convert the ones already saved (they were UK local time).
   convertFlightTimesToUtc,
+  // OpenSky history (Missing flights): what OpenSky saw each aircraft do, kept so it is fetched only once.
+  `CREATE TABLE opensky_flights (
+     id TEXT PRIMARY KEY,
+     plane_id TEXT NOT NULL REFERENCES planes(id) ON DELETE CASCADE,
+     icao24 TEXT NOT NULL,
+     callsign TEXT NOT NULL DEFAULT '',
+     first_seen INTEGER NOT NULL,
+     last_seen INTEGER NOT NULL,
+     from_icao TEXT NOT NULL DEFAULT '',
+     to_icao TEXT NOT NULL DEFAULT '',
+     day TEXT NOT NULL,
+     raw TEXT NOT NULL DEFAULT '{}',
+     track TEXT,
+     track_status TEXT NOT NULL DEFAULT 'pending',
+     fetched_at TEXT NOT NULL,
+     UNIQUE (icao24, first_seen)
+   );
+   CREATE INDEX opensky_flights_day ON opensky_flights (day);
+   CREATE TABLE opensky_days (
+     plane_id TEXT NOT NULL REFERENCES planes(id) ON DELETE CASCADE,
+     day TEXT NOT NULL,
+     icao24 TEXT NOT NULL,
+     synced_at TEXT NOT NULL,
+     flights INTEGER NOT NULL,
+     settled INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (plane_id, day)
+   );
+   CREATE TABLE opensky_runs (
+     id TEXT PRIMARY KEY,
+     trigger TEXT NOT NULL,
+     started_at TEXT NOT NULL,
+     finished_at TEXT,
+     days INTEGER NOT NULL DEFAULT 0,
+     requests INTEGER NOT NULL DEFAULT 0,
+     new_flights INTEGER NOT NULL DEFAULT 0,
+     tracks INTEGER NOT NULL DEFAULT 0,
+     error TEXT NOT NULL DEFAULT ''
+   );`,
+  // Bookable: pilots can see, book and log flights on it. Existing aircraft stay bookable.
+  `ALTER TABLE planes ADD COLUMN bookable INTEGER NOT NULL DEFAULT 1;`,
 ];
 /** The schema version at which flight times became UTC. A backup older than this holds local times. */
 export const UTC_TIMES_VERSION = MIGRATIONS.indexOf(convertFlightTimesToUtc) + 1;
@@ -264,6 +306,8 @@ export interface Plane {
   landingPence: number;
   home: string;
   active: boolean;
+  /** Pilots can see it, book it and log flights on it. Admins always can, while it is active. */
+  bookable: boolean;
   /** Free-form facts about the aircraft: serial number, engine, expiry dates and so on. */
   details: Record<string, string>;
   /** Tacho tenths between services (500 = 50 hours). */
@@ -355,7 +399,7 @@ export class Store {
 
   /* ---------- planes ---------- */
   private planeFrom(r: any): Plane {
-    return { id: r.id, registration: r.registration, description: r.description, ratePence: r.rate_pence, landingPence: r.landing_pence, home: r.home_icao, active: !!r.active, details: parseDetails(r.details), serviceIntervalT10: r.service_interval_t10 ?? 500, isDefault: !!r.is_default };
+    return { id: r.id, registration: r.registration, description: r.description, ratePence: r.rate_pence, landingPence: r.landing_pence, home: r.home_icao, active: !!r.active, bookable: r.bookable !== 0, details: parseDetails(r.details), serviceIntervalT10: r.service_interval_t10 ?? 500, isDefault: !!r.is_default };
   }
   listPlanes(): Plane[] {
     return this.db.prepare('SELECT * FROM planes ORDER BY active DESC, registration').all().map((r) => this.planeFrom(r));
@@ -366,13 +410,13 @@ export class Store {
   }
   insertPlane(p: Omit<Plane, 'id'>): Plane {
     const id = 'p' + randomUUID().replace(/-/g, '').slice(0, 16);
-    this.db.prepare('INSERT INTO planes (id, registration, description, rate_pence, landing_pence, home_icao, active, created_at, details, service_interval_t10) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .run(id, p.registration, p.description, p.ratePence, p.landingPence, p.home, p.active ? 1 : 0, nowIso(), JSON.stringify(p.details ?? {}), p.serviceIntervalT10 ?? 500);
+    this.db.prepare('INSERT INTO planes (id, registration, description, rate_pence, landing_pence, home_icao, active, bookable, created_at, details, service_interval_t10) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, p.registration, p.description, p.ratePence, p.landingPence, p.home, p.active ? 1 : 0, p.bookable === false ? 0 : 1, nowIso(), JSON.stringify(p.details ?? {}), p.serviceIntervalT10 ?? 500);
     return { ...p, id };
   }
   updatePlane(p: Plane) {
-    this.db.prepare('UPDATE planes SET registration=?, description=?, rate_pence=?, landing_pence=?, home_icao=?, active=?, details=?, service_interval_t10=? WHERE id=?')
-      .run(p.registration, p.description, p.ratePence, p.landingPence, p.home, p.active ? 1 : 0, JSON.stringify(p.details ?? {}), p.serviceIntervalT10 ?? 500, p.id);
+    this.db.prepare('UPDATE planes SET registration=?, description=?, rate_pence=?, landing_pence=?, home_icao=?, active=?, bookable=?, details=?, service_interval_t10=? WHERE id=?')
+      .run(p.registration, p.description, p.ratePence, p.landingPence, p.home, p.active ? 1 : 0, p.bookable === false ? 0 : 1, JSON.stringify(p.details ?? {}), p.serviceIntervalT10 ?? 500, p.id);
   }
   /** Makes this aircraft the only default, or clears the default when id is null. */
   setDefaultPlane(id: string | null) {
@@ -469,7 +513,7 @@ export class Store {
       planeId: r.plane_id ?? undefined, userId: r.user_id ?? undefined,
       kind: r.kind === 'maintenance' ? 'maintenance' : 'flight', notes: r.notes ?? '',
       passengers: r.passengers ?? 0,
-      crew: parseCrew(r.crew),
+      crew: parseCrew(r.crew), capacity: r.capacity ?? 'pic',
       dayTakeoffs: r.day_takeoffs ?? 1, dayLandings: r.day_landings ?? 1, nightTakeoffs: r.night_takeoffs ?? 0, nightLandings: r.night_landings ?? 0,
     };
   }
@@ -490,11 +534,11 @@ export class Store {
     this.db.prepare(
       `INSERT INTO flights (id, date, from_icao, to_icao, off_blocks, on_blocks, take_off, landing, tacho_start_t10, tacho_end_t10,
         landing_fee_applies, paid_on, paid_pence, created_at, updated_at, rate_pence, landing_pence, plane_id, user_id, kind, notes, passengers,
-        day_takeoffs, day_landings, night_takeoffs, night_landings, crew)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        day_takeoffs, day_landings, night_takeoffs, night_landings, crew, capacity)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(f.id, f.date, f.from, f.to, f.off, f.on, f.takeoff, f.land, f.tachoStart, f.tachoEnd, f.landings, f.paidOn, f.paidPence, now, now,
       f.ratePence ?? cur.ratePence, f.landingPence ?? cur.landingPence, f.planeId ?? null, f.userId ?? null, f.kind ?? 'flight', f.notes ?? '', f.passengers ?? 0,
-      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, JSON.stringify(f.crew ?? []));
+      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, JSON.stringify(f.crew ?? []), f.capacity ?? 'pic');
   }
 
   updateFlight(f: Flight) {
@@ -503,10 +547,10 @@ export class Store {
         landing_fee_applies=?, paid_on=?, paid_pence=?, updated_at=?,
         rate_pence=COALESCE(?, rate_pence), landing_pence=COALESCE(?, landing_pence),
         plane_id=COALESCE(?, plane_id), user_id=COALESCE(?, user_id), kind=?, notes=?, passengers=?,
-        day_takeoffs=?, day_landings=?, night_takeoffs=?, night_landings=?, crew=? WHERE id=? AND deleted_at IS NULL`,
+        day_takeoffs=?, day_landings=?, night_takeoffs=?, night_landings=?, crew=?, capacity=? WHERE id=? AND deleted_at IS NULL`,
     ).run(f.date, f.from, f.to, f.off, f.on, f.takeoff, f.land, f.tachoStart, f.tachoEnd, f.landings, f.paidOn, f.paidPence, nowIso(),
       f.ratePence ?? null, f.landingPence ?? null, f.planeId ?? null, f.userId ?? null, f.kind ?? 'flight', f.notes ?? '', f.passengers ?? 0,
-      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, JSON.stringify(f.crew ?? []), f.id);
+      f.dayTakeoffs ?? 1, f.dayLandings ?? 1, f.nightTakeoffs ?? 0, f.nightLandings ?? 0, JSON.stringify(f.crew ?? []), f.capacity ?? 'pic', f.id);
   }
 
   softDelete(id: string) {
@@ -734,8 +778,10 @@ export class Store {
         const tables = (this.db.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('schema_migrations', 'audit_log')").all() as { name: string }[]).map((r) => r.name);
         for (const t of tables) {
           const keep = t === 'app_settings' ? " WHERE key <> 'secret_key'" : '';
-          this.db.exec(`DELETE FROM main.${q(t)}${keep}`);
           const theirs = new Set(cols('bk', t));
+          // A backup from before Missing flights has no OpenSky history: keep ours rather than throw away paid-for data.
+          if (t.startsWith('opensky_') && !theirs.size) continue;
+          this.db.exec(`DELETE FROM main.${q(t)}${keep}`);
           const shared = cols('main', t).filter((c) => theirs.has(c));
           if (!shared.length) continue;
           const list = shared.map(q).join(', ');
@@ -744,6 +790,8 @@ export class Store {
           this.db.exec(`INSERT INTO main.${q(t)} (${list}) SELECT ${pick} FROM bk.${q(t)}${keep}`);
         }
         if (info.version < UTC_TIMES_VERSION) convertFlightTimesToUtc(this.db); // an older backup holds UK local times
+        // Kept OpenSky history for aircraft the backup does not have goes, so the foreign keys stay consistent.
+        for (const t of ['opensky_flights', 'opensky_days']) this.db.exec(`DELETE FROM main.${t} WHERE plane_id NOT IN (SELECT id FROM main.planes)`);
         if ((this.db.prepare('PRAGMA foreign_key_check').all() as unknown[]).length) throw new Error('The backup is inconsistent, so nothing was changed.');
         this.db.exec('COMMIT');
       } catch (e) {
@@ -757,7 +805,147 @@ export class Store {
     return info;
   }
 
+  /* ---------- OpenSky history (Missing flights) ---------- */
+  private skyFrom(r: any): SkyFlight {
+    return {
+      id: r.id, planeId: r.plane_id, icao24: r.icao24, callsign: r.callsign, firstSeen: r.first_seen, lastSeen: r.last_seen,
+      from: r.from_icao, to: r.to_icao, day: r.day, trackStatus: r.track_status, fetchedAt: r.fetched_at,
+      raw: (() => { try { return JSON.parse(r.raw); } catch { return {}; } })(),
+    };
+  }
+
+  /**
+   * Adds or refreshes a flight OpenSky reported. Returns true when it is new. OpenSky can report the same flight twice
+   * (or again after reprocessing) with times a few seconds apart and only one of them knowing an airfield, so a row for
+   * the same aircraft starting and ending within SKY_SAME_FLIGHT_SEC of a stored one updates it. Known airfields and
+   * any track are kept.
+   */
+  upsertSkyFlight(f: Omit<SkyFlight, 'id' | 'trackStatus' | 'fetchedAt'>): boolean {
+    const near = this.db.prepare('SELECT id, from_icao, to_icao FROM opensky_flights WHERE icao24 = ? AND ABS(first_seen - ?) <= ? AND ABS(last_seen - ?) <= ? ORDER BY ABS(first_seen - ?) LIMIT 1')
+      .get(f.icao24, f.firstSeen, SKY_SAME_FLIGHT_SEC, f.lastSeen, SKY_SAME_FLIGHT_SEC, f.firstSeen) as { id: string; from_icao: string; to_icao: string } | undefined;
+    if (near) {
+      this.db.prepare('UPDATE opensky_flights SET plane_id = ?, callsign = ?, first_seen = ?, last_seen = ?, from_icao = ?, to_icao = ?, day = ?, raw = ?, fetched_at = ? WHERE id = ?')
+        .run(f.planeId, f.callsign, f.firstSeen, f.lastSeen, f.from || near.from_icao, f.to || near.to_icao, f.day, JSON.stringify(f.raw ?? {}), nowIso(), near.id);
+      return false;
+    }
+    this.db.prepare(`INSERT INTO opensky_flights (id, plane_id, icao24, callsign, first_seen, last_seen, from_icao, to_icao, day, raw, fetched_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run('s' + randomUUID().replace(/-/g, '').slice(0, 16), f.planeId, f.icao24, f.callsign, f.firstSeen, f.lastSeen, f.from, f.to, f.day, JSON.stringify(f.raw ?? {}), nowIso());
+    return true;
+  }
+
+  /** Merges flights stored twice (see upsertSkyFlight), keeping known airfields and a track. Returns how many went. */
+  mergeSkyDuplicates(): number {
+    const rows = this.db.prepare('SELECT id, icao24, first_seen, last_seen, from_icao, to_icao, track, track_status FROM opensky_flights ORDER BY icao24, first_seen').all() as any[];
+    const info = (r: any) => (r.from_icao ? 1 : 0) + (r.to_icao ? 1 : 0) + (r.track ? 1 : 0);
+    const dead = new Set<string>();
+    for (let i = 0; i < rows.length; i++) {
+      const a = rows[i];
+      if (dead.has(a.id)) continue;
+      for (let j = i + 1; j < rows.length; j++) {
+        const b = rows[j];
+        if (b.icao24 !== a.icao24 || b.first_seen - a.first_seen > SKY_SAME_FLIGHT_SEC) break;
+        if (dead.has(b.id) || Math.abs(b.last_seen - a.last_seen) > SKY_SAME_FLIGHT_SEC) continue;
+        const [keep, drop] = info(b) > info(a) ? [b, a] : [a, b];
+        keep.from_icao ||= drop.from_icao; keep.to_icao ||= drop.to_icao;
+        if (!keep.track && drop.track) { keep.track = drop.track; keep.track_status = drop.track_status; }
+        this.db.prepare('UPDATE opensky_flights SET from_icao = ?, to_icao = ?, track = ?, track_status = ? WHERE id = ?').run(keep.from_icao, keep.to_icao, keep.track, keep.track_status, keep.id);
+        this.db.prepare('DELETE FROM opensky_flights WHERE id = ?').run(drop.id);
+        dead.add(drop.id);
+        if (drop === a) break; // b carries on as the kept row when the outer loop reaches it
+      }
+    }
+    return dead.size;
+  }
+
+  listSkyFlights(o: { planeId?: string; from?: string; to?: string } = {}): SkyFlight[] {
+    const where: string[] = [], args: string[] = [];
+    if (o.planeId) { where.push('plane_id = ?'); args.push(o.planeId); }
+    if (o.from) { where.push('day >= ?'); args.push(o.from); }
+    if (o.to) { where.push('day <= ?'); args.push(o.to); }
+    return this.db.prepare(`SELECT id, plane_id, icao24, callsign, first_seen, last_seen, from_icao, to_icao, day, raw, track_status, fetched_at FROM opensky_flights${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY first_seen DESC`)
+      .all(...args).map((r) => this.skyFrom(r));
+  }
+
+  getSkyFlight(id: string): SkyFlight | null {
+    const r = this.db.prepare('SELECT id, plane_id, icao24, callsign, first_seen, last_seen, from_icao, to_icao, day, raw, track_status, fetched_at FROM opensky_flights WHERE id = ?').get(id);
+    return r ? this.skyFrom(r) : null;
+  }
+
+  skyTrack(id: string): unknown[] | null {
+    const r = this.db.prepare('SELECT track FROM opensky_flights WHERE id = ?').get(id) as { track: string | null } | undefined;
+    if (!r?.track) return null;
+    try { return JSON.parse(r.track); } catch { return null; }
+  }
+
+  /** Track status: pending (not asked yet), ok (stored), none (OpenSky has none), old (too old to fetch cheaply), error. */
+  setSkyTrack(id: string, status: 'ok' | 'none' | 'old' | 'error' | 'pending', path: unknown[] | null = null) {
+    this.db.prepare('UPDATE opensky_flights SET track_status = ?, track = ? WHERE id = ?').run(status, path ? JSON.stringify(path) : null, id);
+  }
+
+  skyFlightsNeedingTracks(): SkyFlight[] {
+    return this.db.prepare("SELECT id, plane_id, icao24, callsign, first_seen, last_seen, from_icao, to_icao, day, raw, track_status, fetched_at FROM opensky_flights WHERE track_status = 'pending' ORDER BY first_seen")
+      .all().map((r) => this.skyFrom(r));
+  }
+
+  skyDay(planeId: string, day: string): { syncedAt: string; flights: number; settled: boolean; icao24: string } | null {
+    const r = this.db.prepare('SELECT * FROM opensky_days WHERE plane_id = ? AND day = ?').get(planeId, day) as any;
+    return r ? { syncedAt: r.synced_at, flights: r.flights, settled: !!r.settled, icao24: r.icao24 } : null;
+  }
+
+  setSkyDay(planeId: string, day: string, icao24: string, flights: number, settled: boolean) {
+    this.db.prepare(`INSERT INTO opensky_days (plane_id, day, icao24, synced_at, flights, settled) VALUES (?,?,?,?,?,?)
+      ON CONFLICT (plane_id, day) DO UPDATE SET icao24 = excluded.icao24, synced_at = excluded.synced_at, flights = excluded.flights, settled = excluded.settled`)
+      .run(planeId, day, icao24, nowIso(), flights, settled ? 1 : 0);
+  }
+
+  skyDayStats(): { planeId: string; days: number; first: string | null; last: string | null }[] {
+    return (this.db.prepare('SELECT plane_id, COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM opensky_days GROUP BY plane_id').all() as any[])
+      .map((r) => ({ planeId: r.plane_id, days: r.n, first: r.first, last: r.last }));
+  }
+
+  startSkyRun(trigger: string): string {
+    const id = randomUUID();
+    this.db.prepare('INSERT INTO opensky_runs (id, trigger, started_at) VALUES (?,?,?)').run(id, trigger, nowIso());
+    // Keep the last 200 runs.
+    this.db.prepare('DELETE FROM opensky_runs WHERE id NOT IN (SELECT id FROM opensky_runs ORDER BY started_at DESC LIMIT 200)').run();
+    return id;
+  }
+
+  finishSkyRun(id: string, r: { days: number; requests: number; newFlights: number; tracks: number; error: string }) {
+    this.db.prepare('UPDATE opensky_runs SET finished_at = ?, days = ?, requests = ?, new_flights = ?, tracks = ?, error = ? WHERE id = ?')
+      .run(nowIso(), r.days, r.requests, r.newFlights, r.tracks, r.error, id);
+  }
+
+  listSkyRuns(limit = 10): SkyRun[] {
+    return (this.db.prepare('SELECT * FROM opensky_runs ORDER BY started_at DESC LIMIT ?').all(limit) as any[]).map((r) => ({
+      id: r.id, trigger: r.trigger, startedAt: r.started_at, finishedAt: r.finished_at, days: r.days, requests: r.requests, newFlights: r.new_flights, tracks: r.tracks, error: r.error,
+    }));
+  }
+
+  /** Saves a plane's Mode S hex code into its details (looked up once from the registration). */
+  setPlaneIcao24(planeId: string, icao24: string) {
+    const p = this.getPlane(planeId);
+    if (!p) return;
+    this.db.prepare('UPDATE planes SET details = ? WHERE id = ?').run(JSON.stringify({ ...p.details, icao24 }), planeId);
+  }
+
   close() { this.db.close(); }
 }
+
+/** Two OpenSky rows for one aircraft starting and ending within this many seconds are the same flight. */
+export const SKY_SAME_FLIGHT_SEC = 300;
+
+export interface SkyFlight {
+  id: string; planeId: string; icao24: string; callsign: string;
+  /** Unix seconds, UTC. */
+  firstSeen: number; lastSeen: number;
+  from: string; to: string;
+  /** The UTC date of firstSeen, like flight dates. */
+  day: string;
+  raw: Record<string, unknown>;
+  trackStatus: string; fetchedAt: string;
+}
+export interface SkyRun { id: string; trigger: string; startedAt: string; finishedAt: string | null; days: number; requests: number; newFlights: number; tracks: number; error: string }
 
 export interface BackupInfo { version: number; flights: number; bookings: number; users: number; planes: number; lastFlight: string | null }

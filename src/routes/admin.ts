@@ -10,6 +10,7 @@ import { exportBookingsCsv, exportCsv, exportPlanesCsv, exportSettingsCsv } from
 import { HttpError, baseUrl, publicUser, requireAdmin, type Ctx, type Env } from '../ctx.ts';
 import { ImportBlocked, currentSettings, runImport } from '../importAll.ts';
 import { MailError } from '../mail.ts';
+import { FlightSync, MAX_BACKFILL_DAYS, matchLogged } from '../flightSync.ts';
 import { aboutText } from './data.ts';
 import { buildReport, reportCsv } from '../reports.ts';
 import { AUDIT_CATEGORIES } from '../audit.ts';
@@ -312,6 +313,77 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
       throw e;
     }
     return c.json({ ok: true, to });
+  });
+
+  /* ---------- OpenSky Network ---------- */
+  const opensky = () => {
+    if (!ctx.opensky) throw new HttpError(503, 'OpenSky lookups are not available.');
+    return ctx.opensky;
+  };
+  app.get('/api/admin/opensky', (c) => c.json({ config: opensky().config(), configured: opensky().configured(), credits: opensky().credits() }));
+  app.put('/api/admin/opensky', async (c) => {
+    const b = await c.req.json();
+    const clientId = typeof b.clientId === 'string' ? b.clientId.trim() : '';
+    const clientSecret = typeof b.clientSecret === 'string' ? b.clientSecret : '';
+    if (clientId.length > 200 || clientSecret.length > 500) throw new ValidationError('That client id or secret is too long.');
+    if (clientId && !clientSecret.trim() && !opensky().config().secretSet) throw new ValidationError('Enter the client secret too.');
+    opensky().save({ clientId, clientSecret });
+    return c.json({ config: opensky().config(), configured: opensky().configured(), credits: opensky().credits() });
+  });
+  // The test box: flights one aircraft (registration or hex code) made on a day ({date}) or over a period ({from, to}).
+  app.post('/api/admin/opensky/flights', async (c) => {
+    const b = await c.req.json();
+    const from = String(b.from ?? b.date ?? '');
+    return c.json(await opensky().flightsBetween(String(b.aircraft ?? ''), from, String(b.to ?? '') || from));
+  });
+
+  /* ---------- Missing flights (OpenSky history) ---------- */
+  const flightSync = () => {
+    if (!ctx.flightSync || !ctx.opensky) throw new HttpError(503, 'Missing flights is not available.');
+    return ctx.flightSync;
+  };
+  const syncState = () => {
+    const s = flightSync();
+    return {
+      configured: ctx.opensky!.configured(), nightly: s.nightly(), running: s.running, progress: s.progress,
+      credits: { flights: ctx.opensky!.credits('flights'), tracks: ctx.opensky!.credits('tracks') },
+      runs: store.listSkyRuns(10), coverage: store.skyDayStats(), maxBackfillDays: MAX_BACKFILL_DAYS,
+    };
+  };
+  app.get('/api/admin/missing-flights', (c) => {
+    const day = (k: string) => { const v = c.req.query(k) ?? ''; return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
+    const sky = store.listSkyFlights({ planeId: c.req.query('plane') || undefined, from: day('from'), to: day('to') });
+    const match = matchLogged(sky, store.listFlights());
+    return c.json({
+      ...syncState(),
+      flights: sky.map((f) => ({
+        id: f.id, planeId: f.planeId, icao24: f.icao24, callsign: f.callsign, firstSeen: f.firstSeen, lastSeen: f.lastSeen,
+        from: f.from, to: f.to, day: f.day, trackStatus: f.trackStatus, loggedFlightId: match.get(f.id) ?? null,
+      })),
+    });
+  });
+  app.get('/api/admin/missing-flights/status', (c) => c.json(syncState()));
+  app.post('/api/admin/missing-flights/sync', async (c) => {
+    const b = await c.req.json().catch(() => ({}));
+    const from = typeof b.from === 'string' ? b.from : '';
+    if (from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new ValidationError('Choose a date to sync from.');
+    if (from) {
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      const span = Math.round((Date.parse(yesterday) - Date.parse(from)) / 86400000) + 1;
+      if (span > MAX_BACKFILL_DAYS) throw new ValidationError(`Sync up to ${MAX_BACKFILL_DAYS} days at a time: choose a date from ${new Date(Date.now() - MAX_BACKFILL_DAYS * 86400000).toISOString().slice(0, 10).split('-').reverse().join('/')}.`);
+    }
+    if (!ctx.opensky?.configured()) throw new ValidationError('OpenSky is not set up. Add the API keys under Settings, OpenSky.');
+    flightSync().start({ trigger: 'manual', from: from || undefined }).catch(() => { /* recorded in the run log */ });
+    return c.json(syncState(), 202);
+  });
+  app.put('/api/admin/missing-flights/nightly', async (c) => {
+    flightSync().setNightly((await c.req.json()).on !== false);
+    return c.json(syncState());
+  });
+  app.get('/api/admin/missing-flights/:id/track', (c) => {
+    const f = store.getSkyFlight(c.req.param('id'));
+    if (!f) return c.json({ error: 'Flight not found.' }, 404);
+    return c.json({ status: f.trackStatus, path: store.skyTrack(f.id) ?? [] });
   });
 
   /* ---------- import and export ---------- */

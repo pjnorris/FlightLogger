@@ -9,6 +9,9 @@ export interface Settings {
   home: string;
 }
 
+/** The capacities a flight can be logged under, and their names. */
+export const CAPACITIES: Record<string, string> = { pic: 'PIC', dualReceived: 'Dual received', dualGiven: 'Dual given (instructing)', sic: 'SIC', p1us: 'PIC under supervision' };
+
 export interface Flight {
   id: string;
   date: string; // YYYY-MM-DD
@@ -34,6 +37,8 @@ export interface Flight {
   notes?: string;
   /** Number of passengers (not counting the pilot). */
   passengers?: number;
+  /** What the pilot was flying as: pic (default), dualReceived, dualGiven, sic or p1us. */
+  capacity?: string;
   /** Names of passengers 2, 3 and 4 (the pilot is person 1). Only the pilot and administrators see them. */
   crew?: string[];
   /** Take-offs and landings for the pilot's own logbook (not the landing fees above). Absent means 1 day take-off and 1 day landing. */

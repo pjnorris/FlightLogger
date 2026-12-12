@@ -4,28 +4,29 @@ import * as calendar from './calendar.js';
 import * as settings from './settings.js';
 import * as account from './account.js';
 import * as gaps from './gaps.js';
+import * as missing from './missing.js';
 import * as releasenotes from './releasenotes.js';
 import * as feedback from './feedback.js';
 import * as reports from './reports.js';
 import * as audit from './audit.js';
 import { openAbout } from './about.js';
 
-const views = { log, calendar, gaps, settings, reports, audit, releasenotes, feedback, account };
+const views = { log, calendar, gaps, missing, settings, reports, audit, releasenotes, feedback, account };
 
 function route() {
   const parts = (location.hash.replace(/^#\/?/, '') || 'log').split('/');
   let name = parts[0];
-  if (!views[name] || ((name === 'settings' || name === 'gaps' || name === 'reports' || name === 'audit' || name === 'releasenotes' || name === 'feedback') && !isAdmin())) { name = 'log'; parts[0] = 'log'; }
+  if (!views[name] || ((name === 'settings' || name === 'gaps' || name === 'missing' || name === 'reports' || name === 'audit' || name === 'releasenotes' || name === 'feedback') && !isAdmin())) { name = 'log'; parts[0] = 'log'; }
   return { name, parts };
 }
 
 function renderChrome(name) {
-  $('#brandSub').textContent = S.planes.filter((p) => p.active).map((p) => p.registration).join(' · ');
+  $('#brandSub').textContent = S.planes.filter((p) => p.active && p.bookable !== false).map((p) => p.registration).join(' · ');
   const nav = $('#nav');
   nav.replaceChildren();
   nav.append(h('button', { class: 'btn primary nav-feedback', type: 'button', onclick: () => feedback.openFeedback(() => (route().name === 'feedback' ? app.rerender() : undefined)) }, 'Give feedback'));
   const links = [['log', 'Flight log'], ['calendar', 'Calendar']];
-  if (isAdmin()) links.push(['reports', 'Reports'], ['gaps', 'Missing tacho'], ['audit', 'Audit log'], ['feedback', 'Feedback'], ['releasenotes', 'Release notes'], ['settings', 'Settings']);
+  if (isAdmin()) links.push(['reports', 'Reports'], ['gaps', 'Missing tacho'], ['missing', 'Missing flights'], ['audit', 'Audit log'], ['feedback', 'Feedback'], ['releasenotes', 'Release notes'], ['settings', 'Settings']);
   for (const [id, label] of links) {
     const a = h('a', { href: '#/' + id, class: id === 'log' || id === 'calendar' ? 'in-tabbar' : null }, label);
     if (id === name) a.setAttribute('aria-current', 'page');
@@ -91,7 +92,7 @@ async function render(reload = false) {
   try {
     if (reload) await loadState();
     const { name, parts } = route();
-    document.title = { log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', settings: 'Settings', reports: 'Reports', audit: 'Audit log', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account' }[name] + ' – Flight log';
+    document.title = { log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', missing: 'Missing flights', settings: 'Settings', reports: 'Reports', audit: 'Audit log', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account' }[name] + ' – Flight log';
     renderChrome(name);
     const view = $('#view');
     view.replaceChildren();

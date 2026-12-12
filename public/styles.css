@@ -565,3 +565,30 @@ legend .sunInfo{display:inline-flex;gap:14px;margin-left:14px;font-size:12px;fon
 .lt-dtable code{display:block;font-size:11px;color:var(--muted);word-break:break-all}
 .lt-dtable .mono{word-break:break-word}
 .lt-dtable tr.lt-empty td{color:var(--owe)}
+.crewRow select.capSel{flex:1 1 auto;min-width:0;width:auto}
+
+/* Missing flights: credits and the drawn route */
+.credits-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:4px 16px;margin:4px 0 8px}
+.route-map,.route-alt{width:100%;height:auto;display:block;border-radius:10px}
+.route-bg{fill:var(--tint)}
+.route-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.route-area{fill:var(--accent);opacity:.15}
+.route-start{fill:var(--ok)}
+.route-end{fill:var(--bad)}
+.route-field{fill:none;stroke:var(--ink);stroke-width:1.5}
+.route-label{font-family:var(--mono);font-size:12px;fill:var(--muted)}
+.log-status{display:flex;align-items:center;gap:10px;flex-wrap:nowrap}
+.log-status .pill,.missingTable .pill{margin-top:0;white-space:nowrap}
+/* Missing flights: interactive route map */
+.route-live-wrap{position:relative}
+.route-live{height:min(60vh,520px);border-radius:10px;overflow:hidden;z-index:0;background:var(--tint);touch-action:none}
+.route-switch{position:absolute;top:10px;right:10px;z-index:500;display:flex;gap:0;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.route-switch .btn{border-radius:0;margin:0;background:var(--surface)}
+.route-switch .btn:first-child{border-radius:8px 0 0 8px}
+.route-switch .btn:last-child{border-radius:0 8px 8px 0}
+.route-switch .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.route-field-tip{font-family:var(--mono);font-size:12px;padding:1px 5px}
+.route-alt{touch-action:none;cursor:crosshair}
+.route-cursor{stroke:var(--ink);stroke-width:1;stroke-dasharray:3 3}
+.leaflet-container{font-family:var(--body)}
+.route-whole{position:absolute;bottom:28px;right:10px;z-index:500;background:var(--surface);box-shadow:0 1px 4px rgba(0,0,0,.25)}

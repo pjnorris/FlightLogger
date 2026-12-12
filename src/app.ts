@@ -6,6 +6,8 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join, relative, sep } from 'node:path';
 import { HttpError, type Ctx, type Env } from './ctx.ts';
 import { MailError } from './mail.ts';
+import { OpenSkyError } from './opensky.ts';
+import { SyncBusy } from './flightSync.ts';
 import { ValidationError } from './validate.ts';
 import { authRoutes } from './routes/auth.ts';
 import { dataRoutes } from './routes/data.ts';
@@ -34,7 +36,7 @@ export function createApp(ctx: Ctx): Hono<Env> {
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'same-origin');
-    c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'");
+    c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://server.arcgisonline.com; frame-ancestors 'none'");
   });
 
   app.get('/healthz', (c) => {
@@ -66,7 +68,8 @@ export function createApp(ctx: Ctx): Hono<Env> {
     c.header('Content-Type', TYPES[ext] ?? 'application/octet-stream');
     // Pages, styles and scripts change with every release: no-store so a proxy such as Cloudflare (which caches by file
     // extension) never serves an old copy next to a new page. The rest (images, data lists) may be revalidated.
-    c.header('Cache-Control', ['.html', '.css', '.js'].includes(ext) ? 'no-store' : 'no-cache');
+    // Third-party libraries live in folders named with their version (public/vendor/leaflet-1.9.4), so they never change: cache them.
+    c.header('Cache-Control', path.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : ['.html', '.css', '.js'].includes(ext) ? 'no-store' : 'no-cache');
     return c.body(ext === '.html' ? inject(readFileSync(file, 'utf8')) : readFileSync(file));
   };
 
@@ -101,6 +104,8 @@ export function createApp(ctx: Ctx): Hono<Env> {
     if (e instanceof ValidationError) return c.json({ error: e.message }, 400);
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 409);
     if (e instanceof MailError) return c.json({ error: e.message }, 422);
+    if (e instanceof OpenSkyError) return c.json({ error: e.message }, e.status as 422);
+    if (e instanceof SyncBusy) return c.json({ error: e.message }, 409);
     console.error(e);
     return c.json({ error: 'Something went wrong.' }, 500);
   });

@@ -72,6 +72,11 @@ export const SOURCES: Source[] = [
   { id: 'nightTakeoffs', label: 'Night take-offs', category: 'Take-offs and landings', kind: 'int' },
   { id: 'nightLandings', label: 'Night landings', category: 'Take-offs and landings', kind: 'int' },
   { id: 'homeLandings', label: 'Landings at the home airfield (the landing-fee count, e.g. EGLK)', category: 'Take-offs and landings', kind: 'int' },
+  { id: 'picTime', label: 'PIC time (the block time when flying as PIC or giving dual)', category: 'Durations', kind: 'duration' },
+  { id: 'dualReceivedTime', label: 'Dual received time (when flying as dual received)', category: 'Durations', kind: 'duration' },
+  { id: 'dualGivenTime', label: 'Dual given time (when instructing)', category: 'Durations', kind: 'duration' },
+  { id: 'sicTime', label: 'SIC time (when flying as SIC)', category: 'Durations', kind: 'duration' },
+  { id: 'p1usTime', label: 'PIC under supervision time', category: 'Durations', kind: 'duration' },
   { id: 'yes', label: 'Fixed value 1 (yes)', category: 'Fixed values', kind: 'int' },
   { id: 'no', label: 'Fixed value 0 (no)', category: 'Fixed values', kind: 'int' },
   { id: 'picName', label: 'PIC name (Person 1)', category: 'People', kind: 'text' },
@@ -92,7 +97,7 @@ export const DEFAULT_MAPPING: Record<string, string> = {
   flight_flightDate: 'date', flight_from: 'from', flight_to: 'to', flight_remarks: 'remarksConst',
   flight_dayTakeoffs: 'dayTakeoffs', flight_dayLandings: 'dayLandings', flight_nightTakeoffs: 'nightTakeoffs', flight_nightLandings: 'nightLandings',
   flight_actualDepartureTime: 'offBlocks', flight_takeoffTime: 'takeoff', flight_landingTime: 'landing', flight_actualArrivalTime: 'onBlocks',
-  flight_totalTime: 'total', flight_pic: 'total', flight_duration: 'airborne', flight_night: 'night',
+  flight_totalTime: 'total', flight_pic: 'picTime', flight_dualReceived: 'dualReceivedTime', flight_dualGiven: 'dualGivenTime', flight_sic: 'sicTime', flight_p1us: 'p1usTime', flight_duration: 'airborne', flight_night: 'night',
   flight_tachStart: 'tachoStart', flight_tachStop: 'tachoEnd',
   flight_selectedAircraftID: 'registration', flight_selectedAircraftType: 'typeCode', flight_selectedAircraftClass: 'aircraftClass', flight_selectedMake: 'aircraftMake', flight_selectedModel: 'aircraftModel',
   flight_paxCount: 'passengers', flight_selectedCrewPIC: 'picName',
@@ -154,9 +159,11 @@ export function sourceValues(f: Flight, plane: { registration: string; typeCode?
   const offBlocks = at(f.off), takeoff = at(f.takeoff), landing = at(f.land), onBlocks = at(f.on);
   const block = span(f.off, f.on), air = span(f.takeoff, f.land), total = block ?? air, night = nightMinutes(f, pos);
   const d = (m: number | null) => (m == null ? null : hm(m));
-  const crew = f.crew ?? [];
+  const crew = f.crew ?? [], cap = f.capacity ?? 'pic';
   return {
     yes: 1, no: 0,
+    picTime: cap === 'pic' || cap === 'dualGiven' ? d(total) : null, dualReceivedTime: cap === 'dualReceived' ? d(total) : null,
+    dualGivenTime: cap === 'dualGiven' ? d(total) : null, sicTime: cap === 'sic' ? d(total) : null, p1usTime: cap === 'p1us' ? d(total) : null,
     date: f.date, from: f.from, to: f.to, route: f.from && f.to ? `${f.from} – ${f.to}` : null, notes: f.notes || null, remarksConst: LOGTEN_REMARKS,
     offBlocks, takeoff, landing, onBlocks,
     total: d(total), block: d(block), airborne: d(air), night: d(night),

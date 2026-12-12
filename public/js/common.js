@@ -42,9 +42,10 @@ export async function loadState() {
 export const userName = (id) => S.users.find((u) => u.id === id)?.name ?? 'Unknown';
 export const plane = (id) => S.planes.find((p) => p.id === id);
 export const planeReg = (id) => plane(id)?.registration ?? '–';
-export const activePlanes = () => S.planes.filter((p) => p.active);
-/** The aircraft an admin marked as the default, if it can be used. */
-export const defaultPlaneId = () => S.planes.find((p) => p.isDefault && p.active)?.id ?? '';
+/** Aircraft offered for booking and for new flights: active and bookable, for everyone (admins included). */
+export const activePlanes = () => S.planes.filter((p) => p.active && p.bookable !== false);
+/** The aircraft an admin marked as the default, if it can be booked. */
+export const defaultPlaneId = () => S.planes.find((p) => p.isDefault && p.active && p.bookable !== false)?.id ?? '';
 /**
  * Returns the default aircraft the first time this browser sees it (or sees it change), so a new default
  * reaches everyone once, without overriding a choice they make afterwards. Returns '' otherwise.
@@ -209,7 +210,7 @@ export function form(fields, cols = 4) {
     inputs[f.key] = input;
     const label = h('label', { for: id }, f.label);
     const wrap = f.type === 'checkbox'
-      ? h('div', { class: 'field span' + (f.span || 4), style: 'justify-content:flex-end' }, h('label', { class: 'check', for: id }, input, f.label), f.hint && h('span', { class: 'hint' }, f.hint))
+      ? h('div', { class: 'field span' + (f.span || 4), style: 'justify-content:' + (f.hint ? 'flex-start' : 'flex-end') }, h('label', { class: 'check', for: id }, input, f.label), f.hint && h('span', { class: 'hint' }, f.hint))
       : h('div', { class: 'field span' + (f.span || 4) }, label, input, f.hint && h('span', { class: 'hint' }, f.hint));
     if (f.hidden) wrap.hidden = true;
     grid.append(wrap);
