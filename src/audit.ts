@@ -54,7 +54,7 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
     const path0 = c.req.path;
     const id0 = c.req.path.split('/').pop() ?? '';
     // For paths like /api/admin/users/:id/invite the id is the second-to-last segment.
-    const idGuess = /\/(invite|acknowledge|services|maintenance|blocks|comments|status)$/.test(path0) ? path0.split('/').slice(-2)[0]! : id0;
+    const idGuess = /\/(invite|acknowledge|services|maintenance|blocks|comments|status|dismiss)$/.test(path0) ? path0.split('/').slice(-2)[0]! : id0;
     const was = isWrite && method !== 'POST' || /\/(invite|acknowledge|comments|status)$/.test(path0) ? before(path0, idGuess) : '';
     await next();
     if (c.res.status >= 400) return;
@@ -112,9 +112,18 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
       case 'PUT /api/admin/general': action = 'settings.general'; detail = 'Changed general settings'; target = ''; break;
       case 'PUT /api/admin/smtp': action = 'settings.smtp'; detail = 'Changed the email server settings'; target = ''; break;
       case 'POST /api/admin/smtp/test': action = 'settings.smtp-test'; detail = 'Sent a test email'; target = ''; break;
-      case 'POST /api/admin/missing-flights/sync': action = 'settings.opensky-sync'; detail = body?.from ? `Started an OpenSky sync from ${String(body.from)}` : 'Started an OpenSky sync'; target = ''; break;
-      case 'POST /api/admin/missing-flights/cancel': action = 'settings.opensky-cancel'; detail = 'Cancelled the running OpenSky sync'; target = ''; break;
-      case 'PUT /api/admin/missing-flights/nightly': action = 'settings.opensky-nightly'; detail = body?.on === false ? 'Switched the nightly OpenSky sync off' : 'Switched the nightly OpenSky sync on'; target = ''; break;
+      case 'POST /api/admin/missing-flights/sync': action = 'settings.opensky-sync'; detail = `Started a ${res?.sourceName ?? 'flight data'} sync${body?.from ? ' from ' + String(body.from) : ''}`; target = ''; break;
+      case 'POST /api/admin/missing-flights/cancel': action = 'settings.opensky-cancel'; detail = `Cancelled the running ${res?.sourceName ?? 'flight data'} sync`; target = ''; break;
+      case 'POST /api/admin/missing-flights/:id/dismiss': case 'DELETE /api/admin/missing-flights/:id/dismiss': {
+        const f = store.getSkyFlight(idGuess);
+        const what = f ? `${reg(f.planeId)} ${f.day.split('-').reverse().join('/')} ${f.from || '?'} → ${f.to || '?'}` : idGuess;
+        action = method === 'POST' ? 'flight.missing-dismiss' : 'flight.missing-restore';
+        detail = method === 'POST' ? `Dismissed ${what} on Missing flights${body?.note ? ': ' + String(body.note).slice(0, 120) : ''}` : `Restored ${what} on Missing flights`;
+        target = idGuess; break;
+      }
+      case 'PUT /api/admin/missing-flights/nightly': action = 'settings.opensky-nightly'; detail = body?.on === false ? 'Switched the nightly flight data sync off' : 'Switched the nightly flight data sync on'; target = ''; break;
+      case 'PUT /api/admin/flight-data/source': action = 'settings.flight-source'; detail = `Chose ${body?.source === 'fr24' ? 'Flightradar24' : 'OpenSky'} as the flight data source`; target = ''; break;
+      case 'PUT /api/admin/fr24': action = 'settings.fr24'; detail = body?.remove === true ? 'Removed the Flightradar24 API key' : 'Changed the Flightradar24 API key'; target = ''; break; // never the key itself
       case 'PUT /api/admin/opensky': action = 'settings.opensky'; detail = body?.clientId ? 'Changed the OpenSky API settings' : 'Removed the OpenSky API settings'; target = ''; break;
       case 'POST /api/admin/import':
         if (body?.commit !== true) return; // a preview changes nothing

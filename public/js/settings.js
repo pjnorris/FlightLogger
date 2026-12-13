@@ -1,11 +1,11 @@
 import { fmtDate, fmtMoney, sortFlights } from '/calc.js';
-import { syncSection } from './missing.js';
+import { atText, syncSection, usageText } from './missing.js';
 import {
   airfieldName, allDayToggle, S, api, app, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, fmtRange, form, h, modal, optionsOf, planeReg, pounds, toast,
 } from './common.js';
 
 const TABS = [
-  ['users', 'Users'], ['aircraft', 'Aircraft'], ['email', 'Email'], ['opensky', 'OpenSky'],
+  ['users', 'Users'], ['aircraft', 'Aircraft'], ['email', 'Email'], ['opensky', 'Flight data'],
   ['logten', 'LogTen'], ['data', 'Import / export'], ['backup', 'Backup'], ['general', 'General'],
 ];
 
@@ -337,9 +337,64 @@ async function email(box) {
       }))));
 }
 
-/* ================= OpenSky ================= */
+/* ================= Flight data: OpenSky Network or Flightradar24 ================= */
+const SOURCE_NAME = { opensky: 'OpenSky Network', fr24: 'Flightradar24' };
+const num = (n) => Number(n).toLocaleString('en-GB');
 async function opensky(box) {
-  const { config, configured, credits } = await api('/api/admin/opensky');
+  const fd = await api('/api/admin/flight-data');
+  const { config, configured, credits } = fd.opensky;
+  const fr = fd.fr24 ?? { configured: false, usage: null };
+
+  // 1. The source: one or the other, never a fallback.
+  const choice = h('div', { class: 'source-choice', role: 'radiogroup', 'aria-label': 'Flight data source' },
+    [['opensky', 'OpenSky Network', 'Free. Volunteer ADS-B receivers; airfields are estimated from the track. Often blocked from cloud servers.', configured],
+      ['fr24', 'Flightradar24', 'Paid API (Explorer plan from $9 a month). Wider coverage, with take off and landing times and airfields worked out by Flightradar24.', fr.configured]]
+      .map(([id, name, about, ready]) => h('label', { class: 'source-option' + (fd.source === id ? ' on' : '') },
+        h('input', { type: 'radio', name: 'flight-source', value: id, checked: fd.source === id, onchange: async (e) => {
+          try { await api('/api/admin/flight-data/source', 'PUT', { source: id }); await done(`${name} is now the flight data source.`); }
+          catch (x) { toast(x.message, true); e.target.checked = false; }
+        } }),
+        h('span', 'source-text', h('strong', null, name), ' ', h('span', { class: 'pill ' + (ready ? 'ok' : 'warn') }, ready ? 'Set up' : 'Not set up'), h('span', 'note', about)))));
+  const chosenReady = fd.source === 'fr24' ? fr.configured : configured;
+  box.append(h('section', 'panel',
+    h('h2', null, 'Flight data source'),
+    h('p', { class: 'note' }, 'Where Missing flights and the nightly sync get the flights each aircraft made. Only the chosen source is used: if it fails, the sync stops and says why, rather than trying the other. Each source keeps its own stored days and flights, so switching back and forth loses nothing.'),
+    choice,
+    !chosenReady && h('p', { class: 'err' }, `${SOURCE_NAME[fd.source]} has no API key yet. Add it below.`)));
+
+  // 2. The sync panel for the chosen source (Missing flights: nightly sync, Sync now, credits).
+  if (chosenReady) box.append(await syncSection());
+
+  // 3. Flightradar24 key.
+  const frForm = form([{ key: 'apiKey', label: 'API key (token)', type: 'password', value: '', span: 4, autocomplete: 'new-password', placeholder: fr.configured ? 'Saved. Leave blank to keep.' : 'Paste the key from Key management' }]);
+  const frMsg = h('div', 'err');
+  const usageLine = h('p', { class: 'note' }, usageText(fr.usage));
+  const frKeys = h('div', 'stack', frForm.el, frMsg,
+    h('div', 'bar',
+      saveBtn('Save key', async () => {
+        frMsg.textContent = '';
+        try { await api('/api/admin/fr24', 'PUT', frForm.values()); await done('Flightradar24 key saved.'); }
+        catch (e) { frMsg.textContent = e.message; }
+      }),
+      fr.configured && btn('Cancel', () => { frKeys.hidden = true; frEdit.hidden = false; frForm.inputs.apiKey.value = ''; frMsg.textContent = ''; })));
+  const frEdit = h('div', 'bar',
+    h('span', { class: 'pill ok' }, 'Key saved'),
+    btn('Check key', async (e) => {
+      e.target.disabled = true;
+      try { const r = await api('/api/admin/fr24/check', 'POST', {}); usageLine.textContent = usageText(r.usage); toast('Flightradar24 accepted the key.'); }
+      catch (x) { toast(x.message, true); } finally { e.target.disabled = false; }
+    }),
+    btn('Change key', () => { frEdit.hidden = true; frKeys.hidden = false; frForm.inputs.apiKey.focus(); }),
+    fd.source !== 'fr24' && btn('Remove key', () => confirmDialog('Remove the Flightradar24 key?', 'Flights already fetched stay stored.', 'Remove', async () => {
+      await api('/api/admin/fr24', 'PUT', { remove: true }); await done('Flightradar24 key removed.');
+    }), 'danger'));
+  if (fr.configured) frKeys.hidden = true; else frEdit.hidden = true;
+  box.append(h('section', 'panel',
+    h('h2', null, 'Flightradar24 API'),
+    h('p', { class: 'note' }, 'Subscribe at fr24api.flightradar24.com (the Explorer plan is enough for a club: 30,000 credits a month, 10 requests a minute, 30 days of history), open Key management and paste the API key here. It is stored encrypted and never shown again. Each flight found costs 2 credits (3 when older than 30 days), a day with no flights 1, and each track 40. The sync asks for up to 14 days in one request and fetches the track of every new flight.'),
+    frEdit, frKeys, fr.configured && usageLine));
+
+  // 4. OpenSky keys.
   const f = form([
     { key: 'clientId', label: 'Client id', value: config.clientId, span: 2, autocomplete: 'off', placeholder: 'yourname-api-client' },
     { key: 'clientSecret', label: 'Client secret', type: 'password', value: '', span: 2, autocomplete: 'new-password', placeholder: config.secretSet ? 'Saved. Leave blank to keep.' : '' },
@@ -352,11 +407,7 @@ async function opensky(box) {
       if (j.clientId) { e.preventDefault(); f.inputs.clientId.value = j.clientId; if (j.clientSecret) f.inputs.clientSecret.value = j.clientSecret; }
     } catch { /* plain text */ }
   });
-  const keys = h('section', 'panel',
-    h('h2', null, 'OpenSky Network API'),
-    h('p', { class: 'note' }, 'Used to look up the flights an aircraft made, from ADS-B data. Sign in at opensky-network.org, open Account, create an API client and paste its client id and secret here (pasting the downloaded credentials.json into the client id box fills both). The secret is stored encrypted and is never shown again. Clear the client id and save to remove them.'),
-    h('p', null, h('span', { class: 'pill ' + (configured ? 'ok' : 'warn') }, configured ? 'OpenSky is set up' : 'Not set up')),
-    f.el, msg,
+  const keys = h('div', 'stack', f.el, msg,
     h('div', 'bar',
       saveBtn('Save', async () => {
         msg.textContent = '';
@@ -364,17 +415,20 @@ async function opensky(box) {
         catch (e) { msg.textContent = e.message; }
       }),
       configured && btn('Cancel', () => { keys.hidden = true; editBar.hidden = false; f.inputs.clientId.value = config.clientId; f.inputs.clientSecret.value = ''; msg.textContent = ''; })));
-  // Once the keys are saved they stay out of sight; Edit API keys at the bottom of the page shows them again.
   const editBar = h('div', 'bar',
-    h('span', { class: 'pill ok' }, 'OpenSky is set up'),
-    btn('Edit API keys', () => { editBar.hidden = true; keys.hidden = false; keys.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.inputs.clientId.focus(); }));
-  if (!configured) box.append(keys);
-  else box.append(await syncSection()); // Missing flights: nightly sync, Sync now, credits
+    h('span', { class: 'pill ok' }, 'Keys saved'),
+    btn('Edit API keys', () => { editBar.hidden = true; keys.hidden = false; f.inputs.clientId.focus(); }));
+  if (configured) keys.hidden = true; else editBar.hidden = true;
+  box.append(h('section', 'panel',
+    h('h2', null, 'OpenSky Network API'),
+    h('p', { class: 'note' }, 'Sign in at opensky-network.org, open Account, create an API client and paste its client id and secret here (pasting the downloaded credentials.json into the client id box fills both). The secret is stored encrypted and is never shown again. Clear the client id and save to remove them.'),
+    editBar, keys));
 
-  // Test box: flights for one aircraft on a day or over a period (up to 62 days).
+  // 5. Test box: flights for one aircraft on a day or over a period (up to 62 days), from either source.
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const yesterday = iso(new Date(Date.now() - 86400000));
   const t = form([
+    { key: 'source', label: 'Source', type: 'select', options: [['opensky', 'OpenSky Network'], ['fr24', 'Flightradar24']], value: fd.source, span: 4 },
     { key: 'aircraft', label: 'Registration or hex code', value: planeReg(defaultPlaneId()) === '–' ? '' : planeReg(defaultPlaneId()), span: 2, placeholder: 'G-ABCD or ABC123' },
     { key: 'from', label: 'From', type: 'date', value: yesterday, span: 1 },
     { key: 'to', label: 'To (blank for one day)', type: 'date', value: '', span: 1 },
@@ -389,24 +443,27 @@ async function opensky(box) {
     btn('Last month', () => setPeriod(iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)), iso(new Date(now.getFullYear(), now.getMonth(), 0)))));
   const tmsg = h('div', 'err');
   const out = h('div');
-  // OpenSky's credit balance, as its last answer reported it.
+  // What the lookup cost: OpenSky's balance from its last answer, or Flightradar24's usage report.
   const creditLine = h('p', { class: 'note' });
-  const showCredits = (c) => {
+  const showCredits = (c, usage) => {
+    if (usage) { creditLine.replaceChildren(usageText(usage)); return; }
     const parts = [];
     if (c?.remaining != null) {
-      const at = new Date(c.at);
-      const when = at.toDateString() === new Date().toDateString() ? at.toTimeString().slice(0, 5) : fmtDateTime(iso(at) + 'T' + at.toTimeString().slice(0, 5));
-      parts.push(h('strong', null, `Credits left: ${c.remaining.toLocaleString('en-GB')}`), ` (as of ${when})`);
-      if (c.used != null) parts.push(`. This lookup used ${c.used.toLocaleString('en-GB')}`);
+      parts.push(h('strong', null, `OpenSky credits left: ${num(c.remaining)}`), ` (as of ${atText(c.at)})`);
+      if (c.used != null) parts.push(`. This lookup used ${num(c.used)}`);
       parts.push('.');
-    } else parts.push('Credits left: not known yet. OpenSky reports the balance with each answer, so it shows after the first lookup.');
-    if (c?.retryAt && new Date(c.retryAt) > new Date()) {
-      const r = new Date(c.retryAt);
-      parts.push(h('span', { class: 'pill warn' }, `Out of credits until ${r.toDateString() === new Date().toDateString() ? r.toTimeString().slice(0, 5) : fmtDateTime(iso(r) + 'T' + r.toTimeString().slice(0, 5))}`));
-    }
+    } else parts.push('OpenSky credits left: not known yet. OpenSky reports the balance with each answer, so it shows after the first lookup.');
+    if (c?.retryAt && new Date(c.retryAt) > new Date()) parts.push(' ', h('span', { class: 'pill warn' }, `Out of credits until ${atText(c.retryAt)}`));
     creditLine.replaceChildren(...parts);
   };
-  if (!configured) showCredits(credits); // once set up, the sync panel above shows the balance; this line reports each lookup
+  const srcNote = h('p', { class: 'note' });
+  const syncNote = () => {
+    srcNote.textContent = t.inputs.source.value === 'fr24'
+      ? 'Enter a registration, or a 6-digit ICAO hex code (turned into a registration with hexdb.io), and a day or a period of up to 62 days. Flightradar24 answers 14 days at a time and only as far back as the plan allows (30 days on Explorer). Each flight found costs 2 or 3 credits.'
+      : 'Enter a registration (looked up on hexdb.io) or the aircraft\'s 6-digit ICAO hex code, and a day or a period of up to 62 days. OpenSky answers two days at a time, so a month takes a few seconds.';
+  };
+  t.inputs.source.addEventListener('change', syncNote);
+  syncNote();
   const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
   const field = (code) => (code ? h('span', { title: airfieldName(code) || '' }, code) : h('span', { class: 'muted' }, '?'));
   const look = async (e) => {
@@ -417,8 +474,9 @@ async function opensky(box) {
     const period = v.to && v.to !== v.from;
     e.target.disabled = true; e.target.textContent = period ? 'Looking up (a few seconds a week)…' : 'Looking up…';
     try {
-      const r = await api('/api/admin/opensky/flights', 'POST', { aircraft: v.aircraft, from: v.from, to: v.to || v.from });
-      showCredits(r.credits);
+      const r = await api('/api/admin/opensky/flights', 'POST', { source: v.source, aircraft: v.aircraft, from: v.from, to: v.to || v.from });
+      const fr24 = r.source === 'fr24';
+      showCredits(r.credits, fr24 ? r.usage : null);
       const multi = r.to !== r.from;
       const who = [r.registration, r.icao24.toUpperCase(), r.type].filter(Boolean).join(' · ');
       const when = multi ? `from ${fmtDate(r.from)} to ${fmtDate(r.to)}` : `on ${fmtDate(r.from)}`;
@@ -427,28 +485,29 @@ async function opensky(box) {
       const other = (d) => (!multi && d !== r.from ? ` (${fmtDate(d)})` : '');
       out.append(...[
         h('p', null, h('strong', null, who), ` ${when}: ${r.flights.length ? `${r.flights.length} ${r.flights.length === 1 ? 'flight' : 'flights'}, ${hm(total)} in all` : 'no flights found'}.`),
-        r.flights.length > 0 && table([...(multi ? ['Date'] : []), 'Callsign', 'From', 'Seen from', 'To', 'Seen until', 'Duration'], r.flights.map((x) => row(
+        r.flights.length > 0 && table([...(multi ? ['Date'] : []), 'Callsign', 'From', fr24 ? 'Take off' : 'Seen from', 'To', fr24 ? 'Landing' : 'Seen until', 'Duration'], r.flights.map((x) => row(
           ...(multi ? [h('td', { class: 'mono' }, fmtDate(x.departDate))] : []),
           h('td', { class: 'mono' }, x.callsign || '–'), h('td', null, field(x.from)),
           h('td', { class: 'mono' }, x.departLocal + other(x.departDate)),
           h('td', null, field(x.to)),
-          h('td', { class: 'mono' }, x.arriveLocal + (x.arriveDate !== x.departDate || other(x.arriveDate) ? ` (${fmtDate(x.arriveDate)})` : '')),
+          h('td', { class: 'mono', title: fr24 && !x.exact ? 'No landing time: when the aircraft was last seen' : '' }, x.arriveLocal + (x.arriveDate !== x.departDate || other(x.arriveDate) ? ` (${fmtDate(x.arriveDate)})` : '') + (fr24 && !x.exact ? ' *' : '')),
           h('td', { class: 'mono' }, hm(x.minutes))))),
-        h('p', { class: 'note' }, 'Times are local, from when OpenSky first and last received the aircraft, so they are close to take off and landing rather than off and on blocks. Airfields are OpenSky\'s estimate (? when it could not tell). Light aircraft at low level are not always picked up, so a flight can be missing. OpenSky processes flights overnight, so today\'s flights usually appear tomorrow.'),
+        h('p', { class: 'note' }, fr24
+          ? 'Times are local. Take off and landing are Flightradar24\'s; where one is missing (*), the time the aircraft was first or last seen is used. Airfields are Flightradar24\'s, with the actual destination if it diverted.'
+          : 'Times are local, from when OpenSky first and last received the aircraft, so they are close to take off and landing rather than off and on blocks. Airfields are OpenSky\'s estimate (? when it could not tell). Light aircraft at low level are not always picked up, so a flight can be missing. OpenSky processes flights overnight, so today\'s flights usually appear tomorrow.'),
       ].filter(Boolean)); // append() would print a false as text
     } catch (err) {
       tmsg.textContent = err.message;
-      api('/api/admin/opensky').then((x) => showCredits(x.credits)).catch(() => {}); // a refusal (out of credits) updates the balance too
+      if (v.source === 'opensky') api('/api/admin/opensky').then((x) => showCredits(x.credits)).catch(() => {}); // a refusal (out of credits) updates the balance too
     } finally { e.target.disabled = false; e.target.textContent = 'Find flights'; }
   };
   box.append(h('section', 'panel',
     h('h2', null, 'Test: find an aircraft\'s flights'),
-    h('p', { class: 'note' }, 'Enter a registration (looked up on hexdb.io) or the aircraft\'s 6-digit ICAO hex code, and a day or a period of up to 62 days. OpenSky answers two days at a time, so a month takes a few seconds.'),
-    t.el, quick, tmsg,
+    srcNote, t.el, quick, tmsg,
     h('div', 'bar', h('button', { class: 'btn primary', type: 'button', onclick: look }, 'Find flights')),
-    configured && creditLine,
+    creditLine,
     out));
-  if (configured) { keys.hidden = true; box.append(h('section', 'panel', editBar), keys); }
+  if (!chosenReady && fd.source === 'opensky') showCredits(credits);
 }
 
 /* ================= import / export ================= */

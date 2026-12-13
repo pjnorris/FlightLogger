@@ -11,7 +11,9 @@ import { HttpError, baseUrl, publicUser, requireAdmin, type Ctx, type Env } from
 import { renderEmail } from '../emailTemplate.ts';
 import { ImportBlocked, currentSettings, runImport } from '../importAll.ts';
 import { MailError } from '../mail.ts';
-import { FlightSync, MAX_BACKFILL_DAYS, matchLogged } from '../flightSync.ts';
+import { FlightSync, FR24_TRACK_MAX_DAYS, MAX_BACKFILL_DAYS, matchLogged } from '../flightSync.ts';
+import { SOURCES, isSourceId, selectedSource, setSelectedSource } from '../flightData.ts';
+import { fr24Sec } from '../fr24.ts';
 import { aboutText } from './data.ts';
 import { buildReport, reportCsv } from '../reports.ts';
 import { AUDIT_CATEGORIES } from '../audit.ts';
@@ -323,11 +325,47 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     return c.json({ ok: true, to });
   });
 
-  /* ---------- OpenSky Network ---------- */
+  /* ---------- flight data sources: OpenSky Network and Flightradar24 ---------- */
   const opensky = () => {
     if (!ctx.opensky) throw new HttpError(503, 'OpenSky lookups are not available.');
     return ctx.opensky;
   };
+  const fr24 = () => {
+    if (!ctx.fr24) throw new HttpError(503, 'Flightradar24 lookups are not available.');
+    return ctx.fr24;
+  };
+  /** Both sources at a glance, and which one is chosen. Never any key or secret. */
+  const flightData = () => ({
+    source: selectedSource(store),
+    opensky: { config: opensky().config(), configured: opensky().configured(), credits: opensky().credits() },
+    fr24: ctx.fr24 ? { config: fr24().config(), configured: fr24().configured(), usage: fr24().lastUsage() } : null,
+  });
+  app.get('/api/admin/flight-data', (c) => c.json(flightData()));
+  app.put('/api/admin/flight-data/source', async (c) => {
+    const b = await c.req.json();
+    if (!isSourceId(b.source)) throw new ValidationError('Choose OpenSky or Flightradar24.');
+    if (b.source === 'fr24') fr24();
+    if (flightSync().running) throw new HttpError(409, 'A sync is running. Wait for it to finish, or cancel it, before changing the source.');
+    setSelectedSource(store, b.source);
+    return c.json(flightData());
+  });
+  app.put('/api/admin/fr24', async (c) => {
+    const b = await c.req.json();
+    const apiKey = typeof b.apiKey === 'string' ? b.apiKey.trim() : '';
+    if (apiKey.length > 500) throw new ValidationError('That API key is too long.');
+    if (b.remove === true) {
+      if (selectedSource(store) === 'fr24') throw new ValidationError('Flightradar24 is the chosen source. Choose OpenSky first, then remove the key.');
+      fr24().save({ remove: true });
+    } else {
+      if (!apiKey && !fr24().configured()) throw new ValidationError('Enter the API key.');
+      fr24().save({ apiKey });
+      if (apiKey) await fr24().freshUsage(); // a quick check that the key works, and the credits used so far
+    }
+    return c.json(flightData());
+  });
+  /** Checks a new Flightradar24 key against the usage report (no flight credits used). */
+  app.post('/api/admin/fr24/check', async (c) => c.json({ usage: await fr24().usage(), ...flightData() }));
+
   app.get('/api/admin/opensky', (c) => c.json({ config: opensky().config(), configured: opensky().configured(), credits: opensky().credits() }));
   app.put('/api/admin/opensky', async (c) => {
     const b = await c.req.json();
@@ -338,11 +376,14 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
     opensky().save({ clientId, clientSecret });
     return c.json({ config: opensky().config(), configured: opensky().configured(), credits: opensky().credits() });
   });
-  // The test box: flights one aircraft (registration or hex code) made on a day ({date}) or over a period ({from, to}).
+  // The test box: flights one aircraft (registration or hex code) made on a day ({date}) or over a period ({from, to}),
+  // from the source named ({source}), else the chosen one.
   app.post('/api/admin/opensky/flights', async (c) => {
     const b = await c.req.json();
     const from = String(b.from ?? b.date ?? '');
-    return c.json(await opensky().flightsBetween(String(b.aircraft ?? ''), from, String(b.to ?? '') || from));
+    const src = isSourceId(b.source) ? b.source : selectedSource(store);
+    const lookup = src === 'fr24' ? fr24() : opensky();
+    return c.json(await lookup.flightsBetween(String(b.aircraft ?? ''), from, String(b.to ?? '') || from));
   });
 
   /* ---------- Missing flights (OpenSky history) ---------- */
@@ -352,23 +393,46 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
   };
   const syncState = () => {
     const s = flightSync();
+    const source = s.source();
     return {
-      configured: ctx.opensky!.configured(), nightly: s.nightly(), running: s.running, cancelling: s.cancelling, progress: s.progress,
+      source, sourceName: SOURCES[source], configured: s.configured(), nightly: s.nightly(), running: s.running, cancelling: s.cancelling, progress: s.progress,
       credits: { flights: ctx.opensky!.credits('flights'), tracks: ctx.opensky!.credits('tracks') },
-      runs: store.listSkyRuns(10), coverage: store.skyDayStats(), maxBackfillDays: MAX_BACKFILL_DAYS,
+      usage: ctx.fr24?.lastUsage() ?? null, fr24TrackMaxDays: FR24_TRACK_MAX_DAYS,
+      runs: store.listSkyRuns(10), coverage: store.skyDayStats(source), maxBackfillDays: MAX_BACKFILL_DAYS,
     };
   };
   app.get('/api/admin/missing-flights', (c) => {
     const day = (k: string) => { const v = c.req.query(k) ?? ''; return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
-    const sky = store.listSkyFlights({ planeId: c.req.query('plane') || undefined, from: day('from'), to: day('to') });
-    const match = matchLogged(sky, store.listFlights());
+    const source = flightSync().source();
+    // Flightradar24 knows the take off and landing times: those are used, else when the aircraft was first and last seen.
+    const sky = store.listSkyFlights({ planeId: c.req.query('plane') || undefined, from: day('from'), to: day('to'), source }).map((f) => {
+      const off = fr24Sec(f.raw?.datetime_takeoff), on = fr24Sec(f.raw?.datetime_landed);
+      return { ...f, takeoff: off, landed: on, airborne: off != null && on != null ? [off, on] as const : null };
+    });
+    const match = matchLogged(sky.map((f) => (f.airborne ? { ...f, firstSeen: f.airborne[0], lastSeen: f.airborne[1] } : f)), store.listFlights());
     return c.json({
       ...syncState(),
       flights: sky.map((f) => ({
-        id: f.id, planeId: f.planeId, icao24: f.icao24, callsign: f.callsign, firstSeen: f.firstSeen, lastSeen: f.lastSeen,
-        from: f.from, to: f.to, day: f.day, trackStatus: f.trackStatus, loggedFlightId: match.get(f.id) ?? null,
+        id: f.id, planeId: f.planeId, icao24: f.icao24, callsign: f.callsign, firstSeen: f.firstSeen, lastSeen: f.lastSeen, takeoff: f.takeoff, landed: f.landed,
+        from: f.from, to: f.to, day: f.day, trackStatus: f.trackStatus, source: f.source, loggedFlightId: match.get(f.id) ?? null,
+        dismissedAt: f.dismissedAt ?? null, dismissedBy: f.dismissedBy ?? '', dismissNote: f.dismissNote ?? '',
       })),
     });
+  });
+  // Dismiss a tracked flight that is not one to log (someone else's flight, a ground run, a duplicate), or restore it.
+  app.post('/api/admin/missing-flights/:id/dismiss', async (c) => {
+    const f = store.getSkyFlight(c.req.param('id'));
+    if (!f) throw new HttpError(404, 'Not found.');
+    const body = await c.req.json().catch(() => ({}));
+    const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 300) : '';
+    store.setSkyDismissed(f.id, { by: c.get('user').name, note });
+    return c.json({ ok: true });
+  });
+  app.delete('/api/admin/missing-flights/:id/dismiss', (c) => {
+    const f = store.getSkyFlight(c.req.param('id'));
+    if (!f) throw new HttpError(404, 'Not found.');
+    store.setSkyDismissed(f.id, null);
+    return c.json({ ok: true });
   });
   app.get('/api/admin/missing-flights/status', (c) => c.json(syncState()));
   app.post('/api/admin/missing-flights/sync', async (c) => {
@@ -380,7 +444,7 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
       const span = Math.round((Date.parse(yesterday) - Date.parse(from)) / 86400000) + 1;
       if (span > MAX_BACKFILL_DAYS) throw new ValidationError(`Sync up to ${MAX_BACKFILL_DAYS} days at a time: choose a date from ${new Date(Date.now() - MAX_BACKFILL_DAYS * 86400000).toISOString().slice(0, 10).split('-').reverse().join('/')}.`);
     }
-    if (!ctx.opensky?.configured()) throw new ValidationError('OpenSky is not set up. Add the API keys under Settings, OpenSky.');
+    if (!flightSync().configured()) throw new ValidationError(`${SOURCES[flightSync().source()]} is not set up. Add the API keys under Settings, Flight data.`);
     flightSync().start({ trigger: 'manual', from: from || undefined }).catch(() => { /* recorded in the run log */ });
     return c.json(syncState(), 202);
   });

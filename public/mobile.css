@@ -343,7 +343,7 @@ td .row-actions{flex-wrap:nowrap;justify-content:flex-start}
 /* Missing flights, phone: date and log status on top, the route across, then times, callsign, aircraft and track */
 .missingTable td[data-label="Date"]{font-family:var(--display);font-size:18px;font-weight:600}
 .missingTable td[data-label="Log"]{order:9;grid-column:1/-1;padding-top:10px;border-top:1px solid var(--line)}
-.missingTable .log-status{justify-content:space-between}
+.missingTable .log-status{justify-content:flex-end}
 .missingTable td[data-label="Log"]::before{display:none}
 .missingTable td[data-label="Route"]{font-size:21px;font-weight:600;letter-spacing:.03em}
 .missingTable td[data-label="Seen (UTC)"]{order:4}
@@ -377,3 +377,18 @@ td .row-actions{flex-wrap:nowrap;justify-content:flex-start}
   .defect-update .grid>*{grid-column:1/-1}
   .defect-update>.bar>.btn{flex:1}
 }
+
+/* Help: in the More sheet, under the menu; the pages themselves. */
+.side .help-menu{border-top:1px solid var(--line);padding:6px 0 0;margin:0}
+.help-menu-toggle{min-height:52px;font-size:17px;padding:0 10px}
+.side .help-menu-list:not([hidden]){display:flex}
+.help-menu-list a{font-size:16px;padding:10px}
+.help-article{padding:4px 16px 20px;font-size:16px;border-radius:12px}
+.help-article h2{font-size:19px}
+.help-cards{grid-template-columns:1fr}
+.help-steps{flex-direction:column}
+.help-step.next{margin-left:0}
+.help-figure.phone{max-width:240px}
+.missingTable .log-status{flex-wrap:wrap;gap:8px}
+.missingTable .log-status .pill{margin-right:auto}
+.missingTable .log-status .dismiss-note{flex:1 1 100%;order:3;max-width:none;white-space:normal}

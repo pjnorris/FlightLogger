@@ -11,9 +11,10 @@ import * as reports from './reports.js';
 import * as audit from './audit.js';
 import * as notices from './notices.js';
 import * as defects from './defects.js';
+import * as help from './help.js';
 import { openAbout } from './about.js';
 
-const views = { notices, noticeadmin: { render: notices.renderAdmin }, defects, log, calendar, gaps, missing, settings, reports, audit, releasenotes, feedback, account };
+const views = { notices, noticeadmin: { render: notices.renderAdmin }, defects, log, calendar, gaps, missing, settings, reports, audit, releasenotes, feedback, account, help };
 const ADMIN_ONLY = new Set(['settings', 'gaps', 'missing', 'reports', 'audit', 'releasenotes', 'feedback', 'noticeadmin']);
 /** The tab bar on phones; the rest are under More. */
 const TABS = ['notices', 'log', 'calendar'];
@@ -24,6 +25,33 @@ function route() {
   let name = parts[0] === 'home' ? (parts[0] = 'notices') : parts[0]; // #/home works too
   if (!views[name] || (ADMIN_ONLY.has(name) && !isAdmin())) { name = 'notices'; parts[0] = 'notices'; }
   return { name, parts };
+}
+
+/* Help: at the bottom of the menu, apart from the rest. It opens to list the guide's topics (the administrator guide too, for administrators). */
+const HELP_OPEN = 'help.menuOpen';
+function renderHelpMenu(name) {
+  const box = $('#helpMenu');
+  const topic = name === 'help' ? (location.hash.split('/')[2] ?? '') : null;
+  const open = name === 'help' || localStorage.getItem(HELP_OPEN) === '1';
+  const list = h('div', { class: 'help-menu-list', id: 'helpMenuList', hidden: !open },
+    h('a', { href: '#/help', 'aria-current': topic === '' ? 'page' : null }, 'Contents and search'),
+    help.visibleGuides().flatMap((g) => [
+      help.visibleGuides().length > 1 ? h('div', 'help-menu-guide', g.title) : null,
+      ...help.visibleTopics().filter((t) => t.guide === g.id).map((t) => h('a', { href: '#/help/' + t.id, 'aria-current': topic === t.id ? 'page' : null }, t.short ?? t.title)),
+    ]));
+  const toggle = h('button', {
+    type: 'button', class: 'help-menu-toggle', 'aria-expanded': String(open), 'aria-controls': 'helpMenuList',
+    onclick: () => {
+      const now = list.hidden;
+      list.hidden = !now;
+      toggle.setAttribute('aria-expanded', String(now));
+      localStorage.setItem(HELP_OPEN, now ? '1' : '0');
+      if (now && !list.offsetParent) location.hash = '#/help'; // narrow layouts have no room for the list: go to the contents
+      else if (now) list.scrollIntoView({ block: 'nearest' });
+    },
+  }, h('span', { class: 'help-q', 'aria-hidden': 'true' }, '?'), h('span', null, 'Help'), h('span', { class: 'help-chev', 'aria-hidden': 'true' }));
+  if (name === 'help') toggle.classList.add('on');
+  box.replaceChildren(toggle, list);
 }
 
 function renderChrome(name) {
@@ -41,6 +69,7 @@ function renderChrome(name) {
     if (id === 'gaps' && gaps.gapCount()) a.append(h('span', { class: 'badge', title: 'Gaps in the tacho' }, gaps.gapCount()));
     nav.append(a);
   }
+  renderHelpMenu(name);
   renderTabbar(name);
   const ver = $('#ver');
   ver.textContent = S.version?.label ?? '';
@@ -103,7 +132,7 @@ async function render(reload = false) {
   try {
     if (reload) await loadState();
     const { name, parts } = route();
-    document.title = { notices: 'Home', noticeadmin: 'Manage notices', defects: 'Defects', log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', missing: 'Missing flights', settings: 'Settings', reports: 'Reports', audit: 'Audit log', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account' }[name] + ' – Flight log';
+    document.title = { notices: 'Home', noticeadmin: 'Manage notices', defects: 'Defects', log: 'Flight log', calendar: 'Calendar', gaps: 'Missing tacho', missing: 'Missing flights', settings: 'Settings', reports: 'Reports', audit: 'Audit log', releasenotes: 'Release notes', feedback: 'Feedback', account: 'Account', help: 'Help' }[name] + ' – Flight log';
     renderChrome(name);
     const view = $('#view');
     view.replaceChildren();

@@ -7,6 +7,7 @@ import { Mailer } from '../src/mail.ts';
 import { ensureAdmin } from '../src/bootstrap.ts';
 import { OpenSky, TOKEN_URL } from '../src/opensky.ts';
 import { FlightSync } from '../src/flightSync.ts';
+import { FR24 } from '../src/fr24.ts';
 
 class FakeMailer extends Mailer {
   sent: { to: string | string[]; subject: string; text: string; html?: string }[] = [];
@@ -22,7 +23,7 @@ function setup(today = '2026-08-01', fetchFn: typeof fetch = offline) {
   const { admin } = ensureAdmin(store, { ADMIN_EMAIL: 'boss@club.test', ADMIN_PASSWORD: 'correct-horse-battery' });
   const mailer = new FakeMailer(store, 'secret');
   const app = createApp({
-    store, mailer, ...(() => { const opensky = new OpenSky(store, 'secret', fetchFn); return { opensky, flightSync: new FlightSync(store, opensky, { sleep: async () => {}, log: () => {} }) }; })(), sessions: new Sessions('secret'), throttle: new Throttle(),
+    store, mailer, ...(() => { const opensky = new OpenSky(store, 'secret', fetchFn); const fr24 = new FR24(store, 'secret', fetchFn, { sleep: async () => {} }); return { opensky, fr24, flightSync: new FlightSync(store, opensky, { fr24, sleep: async () => {}, log: () => {} }) }; })(), sessions: new Sessions('secret'), throttle: new Throttle(),
     secureCookie: false, backupDir: '/tmp/none', backupKeep: 3, today: () => today,
     publicDir: new URL('../public', import.meta.url).pathname, srcDir: new URL('../src', import.meta.url).pathname,
   });
@@ -420,6 +421,58 @@ test('OpenSky settings: administrators only, the secret is never returned, and t
   assert.ok(audit.json.entries.some((e: any) => e.action === 'settings.opensky'));
 });
 
+test('flight data source: administrators choose OpenSky or Flightradar24; the FR24 key is never sent back or logged', async () => {
+  const fake = (async (input: any, init: any = {}) => {
+    const url = new URL(String(input));
+    if (url.hostname !== 'fr24api.flightradar24.com') throw new Error('unexpected ' + url);
+    if (init.headers?.Authorization !== 'Bearer fr24-s3cret-key') return new Response(JSON.stringify({ message: 'Unauthenticated.' }), { status: 401 });
+    if (url.pathname === '/api/usage') return new Response(JSON.stringify({ data: [{ endpoint: 'flight-summary/light', request_count: 2, credits: 5 }] }));
+    if (url.pathname === '/api/flight-summary/light') return new Response(JSON.stringify({ data: [{ fr24_id: 'x1', reg: 'G-ABCD', hex: 'ABC123', callsign: 'GABCD', orig_icao: 'EGLK', dest_icao: 'EGHO', datetime_takeoff: '2026-08-05T10:00:00Z', datetime_landed: '2026-08-05T11:00:00Z', first_seen: '2026-08-05T09:55:00Z', last_seen: '2026-08-05T11:04:00Z' }] }));
+    throw new Error('unexpected ' + url);
+  }) as unknown as typeof fetch;
+  const { app, store } = setup('2026-08-01', fake);
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const { cookie } = await makeUser(app, adminCookie);
+  assert.equal((await call(app, 'GET', '/api/admin/flight-data', undefined, cookie)).res.status, 403);
+  assert.equal((await call(app, 'PUT', '/api/admin/fr24', { apiKey: 'x' }, cookie)).res.status, 403);
+
+  const start = await call(app, 'GET', '/api/admin/flight-data', undefined, adminCookie);
+  assert.equal(start.json.source, 'opensky');
+  assert.equal(start.json.fr24.configured, false);
+  assert.equal((await call(app, 'PUT', '/api/admin/fr24', { apiKey: '' }, adminCookie)).res.status, 400);
+  // A wrong key is refused when it is checked.
+  const bad = await call(app, 'PUT', '/api/admin/fr24', { apiKey: 'wrong' }, adminCookie);
+  assert.equal(bad.res.status, 200); // saved; the usage check is quiet about failures
+  assert.equal((await call(app, 'POST', '/api/admin/fr24/check', {}, adminCookie)).res.status, 422);
+  const put = await call(app, 'PUT', '/api/admin/fr24', { apiKey: 'fr24-s3cret-key' }, adminCookie);
+  assert.equal(put.res.status, 200, put.text);
+  assert.equal(put.json.fr24.configured, true);
+  assert.equal(put.json.fr24.usage.credits, 5);
+  assert.equal(put.text.includes('fr24-s3cret-key'), false);
+  assert.ok(!store.kv('fr24.api_key')!.includes('fr24-s3cret-key'));
+
+  // The test box can use either source; Flightradar24 gives take off and landing.
+  const look = await call(app, 'POST', '/api/admin/opensky/flights', { source: 'fr24', aircraft: 'G-ABCD', from: '2026-08-05' }, adminCookie);
+  assert.equal(look.res.status, 200, look.text);
+  assert.equal(look.json.source, 'fr24');
+  assert.deepEqual(look.json.flights.map((f: any) => [f.firstSeen, f.lastSeen, f.exact]), [['2026-08-05T10:00:00.000Z', '2026-08-05T11:00:00.000Z', true]]);
+
+  // Choose Flightradar24; its key cannot be removed while it is the chosen source.
+  assert.equal((await call(app, 'PUT', '/api/admin/flight-data/source', { source: 'nope' }, adminCookie)).res.status, 400);
+  const chosen = await call(app, 'PUT', '/api/admin/flight-data/source', { source: 'fr24' }, adminCookie);
+  assert.equal(chosen.json.source, 'fr24');
+  const st = await call(app, 'GET', '/api/admin/missing-flights/status', undefined, adminCookie);
+  assert.deepEqual([st.json.source, st.json.sourceName, st.json.configured], ['fr24', 'Flightradar24', true]);
+  assert.equal((await call(app, 'PUT', '/api/admin/fr24', { remove: true }, adminCookie)).res.status, 400);
+  await call(app, 'PUT', '/api/admin/flight-data/source', { source: 'opensky' }, adminCookie);
+  assert.equal((await call(app, 'PUT', '/api/admin/fr24', { remove: true }, adminCookie)).json.fr24.configured, false);
+
+  const audit = await call(app, 'GET', '/api/admin/audit?category=settings', undefined, adminCookie);
+  assert.equal(JSON.stringify(audit.json).includes('fr24-s3cret-key'), false);
+  assert.ok(audit.json.entries.some((e: any) => e.action === 'settings.fr24'));
+  assert.ok(audit.json.entries.some((e: any) => e.action === 'settings.flight-source' && /Flightradar24/.test(e.detail)));
+});
+
 test('Missing flights: administrators only, sync runs in the background, flights are checked against the log', async () => {
   const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const t = (hm: string) => Date.parse(`${yesterday}T${hm}:00Z`) / 1000;
@@ -733,7 +786,7 @@ test('an aircraft that is not bookable is hidden from pilots, who cannot book it
   const { app, store } = setup();
   const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
   const pat = await makeUser(app, adminCookie);
-  const add = await call(app, 'POST', '/api/admin/planes', { registration: 'G-LKAM', description: 'Tracked', ratePence: 100, landingPence: 10, home: 'EGLK', active: true, bookable: false }, adminCookie);
+  const add = await call(app, 'POST', '/api/admin/planes', { registration: 'G-ABCF', description: 'Tracked', ratePence: 100, landingPence: 10, home: 'EGLK', active: true, bookable: false }, adminCookie);
   assert.equal(add.res.status, 201);
   const tracked = add.json.plane;
   assert.equal(tracked.bookable, false);
@@ -754,7 +807,7 @@ test('an aircraft that is not bookable is hidden from pilots, who cannot book it
   assert.equal((await call(app, 'POST', '/api/bookings', slot, adminCookie)).res.status, 201);
 
   // Ticking it again makes it bookable for everyone.
-  await call(app, 'PUT', '/api/admin/planes/' + tracked.id, { registration: 'G-LKAM', description: 'Tracked', ratePence: 100, landingPence: 10, home: 'EGLK', active: true, bookable: true }, adminCookie);
+  await call(app, 'PUT', '/api/admin/planes/' + tracked.id, { registration: 'G-ABCF', description: 'Tracked', ratePence: 100, landingPence: 10, home: 'EGLK', active: true, bookable: true }, adminCookie);
   assert.ok((await call(app, 'GET', '/api/state', undefined, pat.cookie)).json.planes.some((p: any) => p.id === tracked.id));
   assert.equal((await call(app, 'POST', '/api/flights', flightBody(tracked.id), pat.cookie)).res.status, 201);
 });
@@ -1416,7 +1469,7 @@ test('defects on an aircraft pilots cannot book are hidden from them, except the
   const { app, store } = setup('2026-08-01');
   const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
   const pat = await makeUser(app, adminCookie);
-  const tracked = (await call(app, 'POST', '/api/admin/planes', { registration: 'G-LKAM', description: '', ratePence: 100, landingPence: 10, home: 'EGLK', active: true, bookable: false }, adminCookie)).json.plane;
+  const tracked = (await call(app, 'POST', '/api/admin/planes', { registration: 'G-ABCF', description: '', ratePence: 100, landingPence: 10, home: 'EGLK', active: true, bookable: false }, adminCookie)).json.plane;
   const base = { reportedAt: '2026-07-30T10:15', title: 'Scratch', severity: 'minor', category: 'airframe' };
   assert.equal((await call(app, 'POST', '/api/defects', { ...base, planeId: tracked.id }, pat.cookie)).res.status, 400);
   const a = await call(app, 'POST', '/api/defects', { ...base, planeId: tracked.id }, adminCookie);
@@ -1594,4 +1647,34 @@ test('administrators change a defect status from the defect itself, with an opti
   assert.equal(done.json.defect.rectifiedBy, 'Administrator', 'by whom defaults to the administrator');
   assert.ok(done.json.defect.rectifiedAt);
   assert.equal(done.json.defect.closed, true);
+});
+
+test('missing flights: an administrator dismisses a tracked flight (it stays dismissed through a resync, is audited) and restores it', async () => {
+  const { app, store } = setup();
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const plane = store.listPlanes()[0]!;
+  const first = Date.parse('2026-07-20T10:00:00Z') / 1000;
+  const seen = { planeId: plane.id, icao24: 'abc123', callsign: 'GABCD', firstSeen: first, lastSeen: first + 3600, from: 'EGLK', to: 'EGTF', day: '2026-07-20', raw: {} };
+  store.upsertSkyFlight(seen);
+  const id = store.listSkyFlights()[0]!.id;
+  const pilot = await makeUser(app, adminCookie);
+  assert.equal((await call(app, 'POST', `/api/admin/missing-flights/${id}/dismiss`, {}, pilot.cookie)).res.status, 403);
+  assert.equal((await call(app, 'POST', '/api/admin/missing-flights/nope/dismiss', {}, adminCookie)).res.status, 404);
+
+  const r = await call(app, 'POST', `/api/admin/missing-flights/${id}/dismiss`, { note: 'Not a club flight' }, adminCookie);
+  assert.equal(r.res.status, 200, r.text);
+  let f = (await call(app, 'GET', '/api/admin/missing-flights', undefined, adminCookie)).json.flights.find((x: any) => x.id === id);
+  assert.ok(f.dismissedAt);
+  assert.equal(f.dismissNote, 'Not a club flight');
+  assert.equal(f.dismissedBy, store.getUserByEmail('boss@club.test')!.name);
+  // A sync that sees the flight again keeps it dismissed.
+  store.upsertSkyFlight({ ...seen, lastSeen: seen.lastSeen + 30 });
+  assert.ok(store.getSkyFlight(id)!.dismissedAt);
+  assert.match(store.listAudit({ q: 'Dismissed' }).entries[0]!.detail, /EGLK → EGTF on Missing flights: Not a club flight/);
+
+  assert.equal((await call(app, 'DELETE', `/api/admin/missing-flights/${id}/dismiss`, undefined, adminCookie)).res.status, 200);
+  f = (await call(app, 'GET', '/api/admin/missing-flights', undefined, adminCookie)).json.flights.find((x: any) => x.id === id);
+  assert.equal(f.dismissedAt, null);
+  assert.equal(f.dismissNote, '');
+  assert.ok(store.listAudit({ q: 'Restored' }).entries.length);
 });

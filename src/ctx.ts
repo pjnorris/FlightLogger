@@ -3,6 +3,7 @@ import type { Store, UserRec } from './db.ts';
 import type { Flight } from './calc.ts';
 import type { Mailer } from './mail.ts';
 import type { OpenSky } from './opensky.ts';
+import type { FR24 } from './fr24.ts';
 import type { FlightSync } from './flightSync.ts';
 import type { Sessions, Throttle } from './auth.ts';
 
@@ -13,6 +14,8 @@ export interface Ctx {
   mailer: Mailer;
   /** OpenSky Network lookups (Settings, OpenSky). Absent in tests that do not need it. */
   opensky?: OpenSky;
+  /** Flightradar24 lookups, the other flight data source. Absent in tests that do not need it. */
+  fr24?: FR24;
   /** The nightly OpenSky sync behind Missing flights. Absent in tests that do not need it. */
   flightSync?: FlightSync;
   sessions: Sessions;

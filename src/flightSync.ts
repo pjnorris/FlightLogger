@@ -1,6 +1,8 @@
 import type { Flight } from './calc.ts';
 import type { SkyFlight, Store } from './db.ts';
 import { OpenSkyError, type OpenSky } from './opensky.ts';
+import { FlightDataError, SOURCES, selectedSource, type SourceId } from './flightData.ts';
+import { FR24_MAX_DAYS, fr24Sec, type FR24 } from './fr24.ts';
 
 /**
  * Missing flights: every night, ask OpenSky what each active aircraft did and keep it, so each day costs credits once.
@@ -12,6 +14,10 @@ import { OpenSkyError, type OpenSky } from './opensky.ts';
  *
  * Tracks (the flown path) are fetched only for recent flights: OpenSky charges more the older a track is (about 34
  * credits a day old, 360 at five days) and refuses old ones outright.
+ *
+ * With Flightradar24 chosen instead (Settings, Flight data), the same days are asked for by registration, up to 14
+ * days a request, and every new flight's track is fetched (40 credits each) while it is within FR24_TRACK_MAX_DAYS.
+ * The sources never stand in for each other: a run uses the chosen one only, and each keeps its own days and flights.
  */
 export const SETTLE_HOURS = 20;
 export const RECHECK_DAYS = 7;
@@ -19,6 +25,8 @@ export const TRACK_MAX_AGE_HOURS = 48;
 export const MAX_BACKFILL_DAYS = 62;
 /** How far either side of a logged flight's times an OpenSky flight may fall and still count as that flight. */
 export const MATCH_SLACK_MIN = 20;
+/** Flightradar24 tracks are fetched for flights up to this old (the Explorer plan's history). */
+export const FR24_TRACK_MAX_DAYS = 30;
 
 const DAY = 86400;
 const utcDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
@@ -33,6 +41,7 @@ class Cancelled extends Error {}
 export class FlightSync {
   private store: Store;
   private sky: OpenSky;
+  private fr24: FR24 | undefined;
   private sleep: (ms: number) => Promise<void>;
   private log: (...a: unknown[]) => void;
   private current: Promise<RunResult> | null = null;
@@ -40,8 +49,8 @@ export class FlightSync {
   progress: Progress | null = null;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(store: Store, sky: OpenSky, o: { sleep?: (ms: number) => Promise<void>; log?: (...a: unknown[]) => void } = {}) {
-    this.store = store; this.sky = sky;
+  constructor(store: Store, sky: OpenSky, o: { fr24?: FR24; sleep?: (ms: number) => Promise<void>; log?: (...a: unknown[]) => void } = {}) {
+    this.store = store; this.sky = sky; this.fr24 = o.fr24;
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = o.log ?? console.log;
   }
@@ -49,6 +58,11 @@ export class FlightSync {
   get running() { return !!this.current; }
   /** True from a cancel request until the run stops. */
   get cancelling() { return !!this.current && this.cancelRequested; }
+
+  /** The source runs use (Settings, Flight data). */
+  source(): SourceId { return selectedSource(this.store); }
+  /** Whether the chosen source has its keys. */
+  configured(): boolean { return this.source() === 'fr24' ? !!this.fr24?.configured() : this.sky.configured(); }
 
   nightly(): boolean { return this.store.kv('opensky.nightly') !== '0'; }
   setNightly(on: boolean) { this.store.setKv('opensky.nightly', on ? '1' : '0'); }
@@ -91,11 +105,13 @@ export class FlightSync {
    */
   private async run(o: { trigger: 'schedule' | 'manual'; from?: string; now?: Date }): Promise<RunResult> {
     const now = o.now ?? new Date();
-    const runId = this.store.startSkyRun(o.trigger, o.from ?? '');
+    const source = this.source();
+    const runId = this.store.startSkyRun(o.trigger, o.from ?? '', source);
     const r: RunResult = { days: 0, requests: 0, newFlights: 0, tracks: 0, error: '', cancelled: false };
     let where = '';
     try {
-      if (!this.sky.configured()) throw new OpenSkyError('OpenSky is not set up. Add the API keys under Settings, OpenSky.', 422);
+      if (source === 'fr24') { await this.runFr24(now, o.from, r, (w) => { where = w; }); return r; }
+      if (!this.sky.configured()) throw new OpenSkyError('OpenSky is not set up. Add the API keys under Settings, Flight data.', 422);
       const days = FlightSync.days(now, o.from);
       const planes = this.store.listPlanes().filter((p) => p.active);
       let done = 0;
@@ -138,9 +154,78 @@ export class FlightSync {
     } finally {
       try { this.store.mergeSkyDuplicates(); } catch { /* tidy-up only */ }
       this.store.finishSkyRun(runId, r);
-      this.log(`OpenSky sync (${o.trigger}${o.from ? ', from ' + o.from : ''}): ${r.days} days asked for, ${r.newFlights} new flights, ${r.tracks} tracks${r.error ? '. ' + r.error : ''}`);
+      this.log(`${SOURCES[source]} sync (${o.trigger}${o.from ? ', from ' + o.from : ''}): ${r.days} days asked for, ${r.newFlights} new flights, ${r.tracks} tracks${r.error ? '. ' + r.error : ''}`);
     }
     return r;
+  }
+
+  /**
+   * A run against Flightradar24: for each active aircraft, the days not yet final are asked for by registration,
+   * a run of consecutive days (up to FR24_MAX_DAYS) per request; then tracks for new flights. Errors stop the run.
+   */
+  private async runFr24(now: Date, from: string | undefined, r: RunResult, at: (where: string) => void) {
+    const fr = this.fr24;
+    if (!fr?.configured()) throw new FlightDataError('Flightradar24 is not set up. Add the API key under Settings, Flight data.', 422);
+    const days = FlightSync.days(now, from);
+    const planes = this.store.listPlanes().filter((p) => p.active);
+    let done = 0;
+    const total = days.length * planes.length;
+    for (const p of planes) {
+      const reg = p.registration.toUpperCase();
+      // Runs of consecutive days still to ask for (a day is final once stored after SETTLE_HOURS, for this registration).
+      const todo = days.filter((d) => { const k = this.store.skyDay(p.id, d, 'fr24'); return !(k?.settled && k.icao24 === reg); });
+      done += days.length - todo.length;
+      const pieces: string[][] = [];
+      for (const d of todo) {
+        const last = pieces.at(-1);
+        if (last && last.length < FR24_MAX_DAYS && addDays(last.at(-1)!, 1) === d) last.push(d); else pieces.push([d]);
+      }
+      for (const piece of pieces) {
+        const first = piece[0]!, lastDay = piece.at(-1)!;
+        this.progress = { phase: 'flights', plane: reg, day: first, done, total };
+        at(`${reg} ${first}${lastDay !== first ? ' to ' + lastDay : ''}: `);
+        this.checkCancel();
+        const begin = Date.parse(first + 'T00:00:00Z') / 1000, end = Date.parse(lastDay + 'T00:00:00Z') / 1000 + DAY;
+        const rows = await fr.summary([reg], begin, end);
+        r.requests++; r.days += piece.length;
+        const perDay = new Map<string, number>();
+        for (const f of rows) {
+          const fs = fr24Sec(f.first_seen) ?? fr24Sec(f.datetime_takeoff);
+          if (fs == null) continue;
+          const ls = fr24Sec(f.last_seen) ?? fr24Sec(f.datetime_landed) ?? fs;
+          const day = utcDay(fs);
+          perDay.set(day, (perDay.get(day) ?? 0) + 1);
+          const isNew = this.store.upsertSkyFlight({
+            planeId: p.id, source: 'fr24', extId: f.fr24_id, icao24: String(f.hex ?? p.details.icao24 ?? '').toLowerCase() || 'reg:' + reg,
+            callsign: String(f.callsign ?? f.flight ?? '').trim(), firstSeen: fs, lastSeen: ls,
+            from: String(f.orig_icao ?? ''), to: String(f.dest_icao_actual || f.dest_icao || ''), day, raw: f as unknown as Record<string, unknown>,
+          });
+          if (isNew) r.newFlights++;
+        }
+        for (const d of piece) {
+          const dayEnd = Date.parse(d + 'T00:00:00Z') + DAY * 1000;
+          this.store.setSkyDay(p.id, d, reg, perDay.get(d) ?? 0, now.getTime() >= dayEnd + SETTLE_HOURS * 3600_000, 'fr24');
+        }
+        done += piece.length;
+      }
+    }
+    at('');
+    this.store.mergeSkyDuplicates();
+    // Tracks: every new flight's, while Flightradar24 still serves it on the plan.
+    const pending = this.store.skyFlightsNeedingTracks('fr24');
+    const nowSec = now.getTime() / 1000;
+    let i = 0;
+    for (const f of pending) {
+      const reg = this.store.getPlane(f.planeId)?.registration ?? '';
+      this.progress = { phase: 'tracks', plane: reg, day: f.day, done: i++, total: pending.length };
+      if (!f.extId || nowSec - f.lastSeen > FR24_TRACK_MAX_DAYS * DAY) { this.store.setSkyTrack(f.id, 'old'); continue; }
+      at(`Track for ${reg} ${f.day}: `);
+      this.checkCancel();
+      const t = await fr.track(f.extId);
+      if (t.status === 'ok') { this.store.setSkyTrack(f.id, 'ok', t.path); r.tracks++; } else this.store.setSkyTrack(f.id, 'none');
+    }
+    at('');
+    await fr.freshUsage(); // the credits used, for Settings
   }
 
   private async fetchTracks(now: Date, r: RunResult, at: (where: string) => void) {
@@ -173,8 +258,8 @@ export class FlightSync {
     const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 30); // 00:00:30 local
     this.timer = setTimeout(async () => {
       try {
-        if (this.nightly() && this.sky.configured() && !this.current) await this.start({ trigger: 'schedule' });
-      } catch (e) { this.log('OpenSky nightly sync failed:', e); }
+        if (this.nightly() && this.configured() && !this.current) await this.start({ trigger: 'schedule' });
+      } catch (e) { this.log('Nightly flight sync failed:', e); }
       this.scheduleNightly(nowFn);
     }, next.getTime() - now.getTime());
     this.timer.unref?.();

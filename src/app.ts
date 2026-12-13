@@ -6,7 +6,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join, relative, sep } from 'node:path';
 import { HttpError, type Ctx, type Env } from './ctx.ts';
 import { MailError } from './mail.ts';
-import { OpenSkyError } from './opensky.ts';
+import { FlightDataError } from './flightData.ts';
 import { SyncBusy } from './flightSync.ts';
 import { ValidationError } from './validate.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -20,6 +20,7 @@ import { defectRoutes } from './routes/defects.ts';
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+  '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
 function walk(dir: string): string[] {
@@ -37,7 +38,8 @@ export function createApp(ctx: Ctx): Hono<Env> {
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('X-Frame-Options', 'DENY');
-    c.header('Referrer-Policy', 'same-origin');
+    // Cross-site requests carry the origin only (no path); OpenStreetMap's tile servers refuse map tiles without it.
+    c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://server.arcgisonline.com; frame-ancestors 'none'");
   });
 
@@ -72,7 +74,22 @@ export function createApp(ctx: Ctx): Hono<Env> {
     // extension) never serves an old copy next to a new page. The rest (images, data lists) may be revalidated.
     // Third-party libraries live in folders named with their version (public/vendor/leaflet-1.9.4), so they never change: cache them.
     c.header('Cache-Control', path.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : ['.html', '.css', '.js'].includes(ext) ? 'no-store' : 'no-cache');
-    return c.body(ext === '.html' ? inject(readFileSync(file, 'utf8')) : readFileSync(file));
+    if (ext === '.html') return c.body(inject(readFileSync(file, 'utf8')));
+    const data = readFileSync(file);
+    // Videos (the Help pages' clips) are fetched in parts: Safari on iPhone will not play one any other way.
+    if (ext === '.mp4' || ext === '.webm') {
+      c.header('Accept-Ranges', 'bytes');
+      const range = /^bytes=(\d*)-(\d*)$/.exec(c.req.header('range') ?? '');
+      if (range && (range[1] || range[2])) {
+        const total = data.byteLength;
+        const start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
+        const end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
+        if (start >= total || start > end) { c.header('Content-Range', `bytes */${total}`); return c.body(null, 416); }
+        c.header('Content-Range', `bytes ${start}-${end}/${total}`);
+        return c.body(data.subarray(start, end + 1), 206);
+      }
+    }
+    return c.body(data);
   };
 
   // API answers are private and change as people edit, so no cache (a browser, or a proxy such as Cloudflare, which
@@ -107,8 +124,8 @@ export function createApp(ctx: Ctx): Hono<Env> {
     if (e instanceof ValidationError) return c.json({ error: e.message }, 400);
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 409);
     if (e instanceof MailError) return c.json({ error: e.message }, 422);
-    if (e instanceof OpenSkyError) {
-      if (e.status >= 424) console.warn(`OpenSky: ${c.req.method} ${c.req.path}: ${e.message}`); // outside trouble, for the app log
+    if (e instanceof FlightDataError) {
+      if (e.status >= 424) console.warn(`Flight data: ${c.req.method} ${c.req.path}: ${e.message}`); // outside trouble, for the app log
       return c.json({ error: e.message }, e.status as 422);
     }
     if (e instanceof SyncBusy) return c.json({ error: e.message }, 409);

@@ -1,5 +1,6 @@
 import { decrypt, encrypt } from './auth.ts';
 import type { Store } from './db.ts';
+import { FlightDataError, fetchWithReason } from './flightData.ts';
 
 /**
  * OpenSky Network: flights an aircraft made on a given day.
@@ -11,14 +12,8 @@ export const TOKEN_URL = 'https://auth.opensky-network.org/auth/realms/opensky-n
 export const API_URL = 'https://opensky-network.org/api';
 export const HEXDB_URL = 'https://hexdb.io';
 
-export class OpenSkyError extends Error {
-  status: number;
-  /**
-   * Defaults to 424 (Failed Dependency) when OpenSky or hexdb.io failed. Not 502: reverse proxies such as Cloudflare
-   * or Nginx Proxy Manager swap a 502 for their own error page, and the message saying what went wrong is lost.
-   */
-  constructor(message: string, status = 424) { super(message); this.status = status; }
-}
+/** OpenSky's errors are flight data errors (see FlightDataError for the status rules). */
+export class OpenSkyError extends FlightDataError {}
 
 export interface OpenSkyFlight {
   callsign: string;
@@ -43,8 +38,11 @@ export interface Lookup {
   from: string;
   to: string;
   date: string;
-  flights: OpenSkyFlight[];
+  flights: (OpenSkyFlight & { exact?: boolean })[];
   credits: Credits;
+  /** Which source answered; FR24 adds its usage report (it has no balance). */
+  source?: 'opensky' | 'fr24';
+  usage?: { credits: number | null; requests: number | null; period: string; at: string };
 }
 
 /**
@@ -167,14 +165,9 @@ export class OpenSky {
   }
 
   private async get(url: string, init: RequestInit = {}, what = 'OpenSky'): Promise<Response> {
-    try {
-      // 15 s each, so a lookup that needs three calls (sign-in, hexdb.io, flights) ends before a proxy's usual 60 s.
-      return await this.fetch(url, { ...init, signal: AbortSignal.timeout(15000) });
-    } catch (e: any) {
-      // Node says only "fetch failed"; the reason (DNS, refused, connect timeout, TLS) is in the cause.
-      const cause = e?.cause ? [e.cause.code, e.cause.message].filter(Boolean).join(' ') : '';
-      const why = e?.name === 'TimeoutError' ? 'no answer within 15 seconds' : [e?.message ?? 'network error', cause && `(${cause})`].filter(Boolean).join(' ');
-      throw new OpenSkyError(`Could not reach ${what}: ${why}.`);
+    // 15 s each, so a lookup that needs three calls (sign-in, hexdb.io, flights) ends before a proxy's usual 60 s.
+    try { return await fetchWithReason(this.fetch, url, init, what); } catch (e) {
+      throw e instanceof FlightDataError ? new OpenSkyError(e.message, e.status) : e;
     }
   }
 
@@ -248,7 +241,7 @@ export class OpenSky {
     const credits = this.credits();
     // The cost is the drop since the last lookup. If the balance went up, the allowance was reset in between: cost unknown.
     const used = before !== null && credits.remaining !== null && credits.remaining <= before ? before - credits.remaining : null;
-    return { icao24, registration: info.registration || ('registration' in a ? a.registration : ''), type: info.type, from, to, date: from, flights, credits: { ...credits, used } };
+    return { icao24, registration: info.registration || ('registration' in a ? a.registration : ''), type: info.type, from, to, date: from, flights, credits: { ...credits, used }, source: 'opensky' };
   }
 
   /** Every flight row between two instants, one request per two-partition piece, in turn. */

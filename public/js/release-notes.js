@@ -8,7 +8,13 @@
 export const RELEASE_NOTES = [
   {
     date: '2026-12-13',
+    fixed: [
+      'The route map on Missing flights showed "Access blocked" tiles instead of the map: OpenStreetMap refuses map tiles requested without the site\'s address, and the app sent none. It now sends its address (never the page) to other sites.',
+    ],
     new: [
+      'Missing flights: a Dismiss button next to Add flight hides a flight that is not one to log (another operator\'s flight, a ground run, a duplicate), with an optional reason. It stops counting as not logged and the next sync does not bring it back. Show dismissed lists them with who dismissed them and why, and Restore puts one back. Both are in the audit log.',
+      'Help, at the bottom of the menu: click it to open the list of topics. Everyone gets a user guide (getting started, Home and notices, the flight log, logbook export, calendar and booking, reporting defects, your account, feedback); administrators also get an administrator guide (people, aircraft, money, working defects, notices, reports, missing tacho, missing flights and flight data, audit log, settings, import and backups). Each topic has screenshots (click one to see it full size), and short clips show adding a flight, booking on a computer and on a phone, reporting a defect and updating a defect\'s status. The contents page has a search box. On a phone, Help is under More.',
+      'Flightradar24 as a second flight data source. Settings, OpenSky is now Settings, Flight data: choose OpenSky Network or Flightradar24 for Missing flights and the nightly sync (only the chosen one is used, with no fallback), add the Flightradar24 API key (stored encrypted; Check key shows the credits used in the last 30 days), and try either source in the test box. Flightradar24 gives take off and landing times and airfields, asks for up to 14 days in one request, and fetches each new flight\'s route for the map. Each source keeps its own flights, so switching back and forth loses nothing.',
       'An unserviceable aircraft whose defect is scheduled for repair on a date is out only until then: the calendar shows it unavailable from today to the repair day (click it to see the defect), the booking form marks it unserviceable until that date and starts a new booking the day after, and it can be booked again from the day after the repair. If the date passes with the defect still open, it is grounded until fixed again.',
     ],
   },
