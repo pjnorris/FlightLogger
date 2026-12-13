@@ -8,6 +8,7 @@ import { sendInvite } from '../accountMail.ts';
 import { runBackup } from '../backup.ts';
 import { exportBookingsCsv, exportCsv, exportPlanesCsv, exportSettingsCsv } from '../csv.ts';
 import { HttpError, baseUrl, publicUser, requireAdmin, type Ctx, type Env } from '../ctx.ts';
+import { renderEmail } from '../emailTemplate.ts';
 import { ImportBlocked, currentSettings, runImport } from '../importAll.ts';
 import { MailError } from '../mail.ts';
 import { FlightSync, MAX_BACKFILL_DAYS, matchLogged } from '../flightSync.ts';
@@ -307,7 +308,14 @@ export function adminRoutes(app: Hono<Env>, ctx: Ctx) {
   app.post('/api/admin/smtp/test', async (c) => {
     const to = c.get('user').email;
     try {
-      await mailer.send(to, 'Flight log test email', 'If you can read this, the email settings work.');
+      const site = baseUrl(ctx, c);
+      const m = renderEmail({
+        preheader: 'The email settings work.', heading: 'Test email',
+        paragraphs: ['If you can read this, the email settings work: invitations, password resets and defect alerts will be delivered.'],
+        alert: { tone: 'info', text: 'Email is set up correctly.' },
+        reason: 'you pressed Send a test email in Settings, Email', recipient: to, site,
+      });
+      await mailer.send(to, 'Flight log test email', m.text, m.html);
     } catch (e) {
       if (e instanceof MailError) return c.json({ error: e.message }, 422);
       throw e;

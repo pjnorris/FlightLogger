@@ -250,6 +250,8 @@ h3.sub{margin:14px 0 6px;font-size:14px}
 .chip.mine{background:var(--accent);color:var(--on-accent)}
 .chip.mine .t{color:inherit;opacity:.85}
 .chip.block{border-color:var(--bad);background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(179,38,30,.14) 6px 12px);cursor:default}
+.chip.block.defect{cursor:pointer;text-decoration:none;font-weight:600}
+.chip.block.defect:hover{border-width:2px;padding:1px 5px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--accent);background:var(--tint);vertical-align:-2px;margin-right:5px}
 .legend i.mine{background:var(--accent)}
@@ -339,6 +341,20 @@ input.dtp-input{cursor:pointer}
 
 /* booking dialog: form on the left, the day on the right */
 dialog.wide{width:min(940px,calc(100% - 32px))}
+/* Image viewer */
+dialog.image-viewer{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-radius:0;background:rgba(5,9,12,.94);color:#fff;padding:0;overflow:hidden}
+dialog.image-viewer::backdrop{background:rgba(5,9,12,.94)}
+.iv-stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:56px 64px 52px}
+.iv-img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;box-shadow:0 6px 30px rgba(0,0,0,.5);background:#111}
+.iv-btn{position:absolute;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:26px;line-height:1;cursor:pointer}
+.iv-btn:hover,.iv-btn:focus-visible{background:rgba(255,255,255,.28)}
+.iv-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.iv-close{top:max(10px,env(safe-area-inset-top));right:12px;font-size:20px}
+.iv-prev{left:12px;top:50%;transform:translateY(-50%)}
+.iv-next{right:12px;top:50%;transform:translateY(-50%)}
+.iv-cap{position:absolute;left:0;right:0;bottom:max(12px,env(safe-area-inset-bottom));text-align:center;font-size:14px;color:rgba(255,255,255,.85);padding:0 70px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rich img.zoomable{cursor:zoom-in}
+@media (max-width:760px){.iv-stage{padding:56px 8px 48px}.iv-prev,.iv-next{top:auto;bottom:max(6px,env(safe-area-inset-bottom));transform:none}.iv-cap{padding:0 64px}}
 .dlg-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:0;align-items:stretch}
 .dlg-2>div:first-child{padding-right:24px}
 .dlg-2>div+div{padding-left:24px;border-left:1px solid var(--line)}
@@ -422,6 +438,10 @@ h3.sub.first{margin-top:0}
 .fb-shots{display:flex;flex-wrap:wrap;gap:10px}
 .fb-shots a{display:block;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
 .fb-shots img{display:block;max-width:min(100%,520px);max-height:360px;height:auto}
+/* Defect photos: small square thumbnails; a click opens the viewer. */
+.fb-shots.thumbs{gap:8px}
+.fb-shots.thumbs img{width:96px;height:96px;max-width:none;max-height:none;object-fit:cover;cursor:zoom-in}
+.fb-thumb img.zoomable{cursor:zoom-in}
 .fb-clip{color:var(--muted);font-size:13px;white-space:nowrap}
 .rn-body .row-actions{justify-content:flex-start}
 
@@ -670,9 +690,6 @@ legend .sunInfo{display:inline-flex;gap:14px;margin-left:14px;font-size:12px;fon
 .notice:not([open]) .notice-meta{margin-top:1px;font-size:12px}
 .notice:not([open])>summary::after{top:7px}
 .notice-list:has(.notice:not([open]) + .notice:not([open])){gap:8px}
-.home-more{margin-top:10px}
-.home-more>summary{cursor:pointer;font-weight:600;padding:6px 0}
-.home-more[open]>summary{margin-bottom:8px}
 .notice-warnings{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
 a.banner{color:inherit;text-decoration:none}
 a.banner:hover{border-width:2px;padding:9px 13px}
@@ -680,6 +697,12 @@ a.banner:hover{border-width:2px;padding:9px 13px}
 .defect-alert{display:flex;align-items:center;gap:14px;margin-bottom:16px;padding:14px 18px;border-radius:12px;background:#b3261e;color:#fff;text-decoration:none;box-shadow:0 2px 8px rgba(179,38,30,.25)}
 .defect-alert:hover,.defect-alert:focus-visible{background:#951f18;color:#fff}
 .defect-alert:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+/* Restricted only: amber, dark text for contrast. Minor only: grey. */
+.defect-alert.warn{background:#f2a516;color:#2b1d00;box-shadow:0 2px 8px rgba(242,165,22,.3)}
+.defect-alert.warn:hover,.defect-alert.warn:focus-visible{background:#d98f08;color:#2b1d00}
+.defect-alert.warn .defect-alert-go{border-color:rgba(43,29,0,.7)}
+.defect-alert.minor{background:#5f6670;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.defect-alert.minor:hover,.defect-alert.minor:focus-visible{background:#4b5159;color:#fff}
 .defect-alert-icon{font-size:26px;line-height:1}
 .defect-alert-text{display:flex;flex-direction:column;gap:2px;flex:1;font-size:14px}
 .defect-alert-text b{font-size:17px}
@@ -708,4 +731,9 @@ tr.clickable:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .defect-log-item.status{color:var(--muted);font-size:14px}
 .defect-log-item .btn{margin-top:6px}
 .defect-detail textarea{width:100%}
+/* Administrators' update box: same 12px rhythm as the form grid, button at the bottom right. */
+.defect-update{display:flex;flex-direction:column;gap:12px;margin-top:6px;padding:14px 16px 16px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.defect-update>h3.sub{margin:0}
+.defect-update textarea{min-height:68px}
+.defect-update>.bar{justify-content:flex-end;margin-top:2px}
 .nav a .badge{margin-left:6px}

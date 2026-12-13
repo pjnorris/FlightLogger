@@ -54,8 +54,8 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
     const path0 = c.req.path;
     const id0 = c.req.path.split('/').pop() ?? '';
     // For paths like /api/admin/users/:id/invite the id is the second-to-last segment.
-    const idGuess = /\/(invite|acknowledge|services|maintenance|blocks|comments)$/.test(path0) ? path0.split('/').slice(-2)[0]! : id0;
-    const was = isWrite && method !== 'POST' || /\/(invite|acknowledge|comments)$/.test(path0) ? before(path0, idGuess) : '';
+    const idGuess = /\/(invite|acknowledge|services|maintenance|blocks|comments|status)$/.test(path0) ? path0.split('/').slice(-2)[0]! : id0;
+    const was = isWrite && method !== 'POST' || /\/(invite|acknowledge|comments|status)$/.test(path0) ? before(path0, idGuess) : '';
     await next();
     if (c.res.status >= 400) return;
 
@@ -98,6 +98,7 @@ export function auditMiddleware(ctx: Ctx): MiddlewareHandler<Env> {
       case 'PUT /api/defects/:id': action = 'defect.update'; detail = `${reg(res?.defect?.planeId)}: ${String(res?.defect?.title ?? '')}, status ${String(res?.defect?.status ?? '')}`; break;
       case 'DELETE /api/defects/:id': action = 'defect.delete'; detail = was; break;
       case 'POST /api/defects/:id/comments': action = 'defect.comment'; detail = was; target = idGuess; break;
+      case 'POST /api/defects/:id/status': action = 'defect.status'; detail = `${was}, status ${String(res?.defect?.status ?? '')}`; target = idGuess; break;
       case 'DELETE /api/defects/comments/:id': action = 'defect.comment-delete'; detail = was; break;
       case 'POST /api/admin/planes': action = 'aircraft.create'; detail = String(res?.plane?.registration ?? body?.registration ?? ''); target = res?.plane?.id ?? ''; break;
       case 'PUT /api/admin/planes/:id': action = 'aircraft.update'; detail = was; break;

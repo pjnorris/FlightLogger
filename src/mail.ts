@@ -37,7 +37,8 @@ export class Mailer {
     return !!c.host && !!c.from;
   }
 
-  async send(to: string | string[], subject: string, text: string): Promise<void> {
+  /** `html` is optional; the plain `text` is always sent too, for mail apps that do not show HTML. */
+  async send(to: string | string[], subject: string, text: string, html?: string): Promise<void> {
     const c = this.config();
     if (!c.host || !c.from) throw new MailError('Email is not set up. Add the SMTP settings first.');
     const stored = this.store.kv('smtp.pass');
@@ -53,7 +54,7 @@ export class Mailer {
       connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
     });
     try {
-      await transport.sendMail({ from: c.from, to, subject, text });
+      await transport.sendMail({ from: c.from, to, subject, text, ...(html ? { html } : {}) });
     } catch (e: any) {
       throw new MailError(`Could not send the email: ${e?.message ?? 'unknown error'}`);
     } finally {

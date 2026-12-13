@@ -371,4 +371,9 @@ td .row-actions{flex-wrap:nowrap;justify-content:flex-start}
   .noticeTable td[data-label="Notice"]::before,.noticeTable td[data-label=""]::before{display:none}
   .defect-detail .facts{grid-template-columns:1fr;gap:0}
   .defect-detail .facts dd{margin-bottom:6px}
+  /* The update box: one field per row, full width; the button fills the row. */
+  .defect-update{padding:12px}
+  .defect-update .grid{grid-template-columns:1fr}
+  .defect-update .grid>*{grid-column:1/-1}
+  .defect-update>.bar>.btn{flex:1}
 }

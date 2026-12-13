@@ -93,11 +93,11 @@ const SEVERITY = { unserviceable: ['bad', 'Unserviceable'], restricted: ['warn',
 export function defectBanners(planeId) {
   return (S.defectWarnings ?? []).filter((w) => !planeId || w.planeId === planeId).map((w) => h('a', { class: 'banner defect-banner' + (w.severity === 'unserviceable' ? ' bad' : ''), href: '#/defects/' + w.id },
     h('b', null, planeReg(w.planeId)),
-    `${w.severity === 'unserviceable' ? 'Unserviceable: do not fly. Bookings are closed until it is fixed' : 'Flyable with restrictions'}. ${w.title}`));
+    `${w.severity !== 'unserviceable' ? 'Flyable with restrictions' : w.status === 'scheduled' && w.scheduledFor >= todayISO() ? `Unserviceable: do not fly. No bookings until the repair on ${w.scheduledFor.split('-').reverse().join('/')}` : 'Unserviceable: do not fly. Bookings are closed until it is fixed'}. ${w.title}`));
 }
 
 /** What was opened or closed on Home, so the automatic refresh does not undo it. */
-const userOpen = new Map(); // notice id (or 'otherDefects') -> open
+const userOpen = new Map(); // notice id -> open
 const remember = (key) => (e) => userOpen.set(key, e.currentTarget.open);
 
 /** A notice. Open, or collapsed to its title line (click to open). */
@@ -112,13 +112,14 @@ function noticeCard(n, open = true) {
     n.body ? richView(n.body, 'notice-body', { media: true }) : null);
 }
 
-/** One red banner when there are open defects; it opens the Defects page. */
+/** One banner when there are open defects, coloured by the worst: red when an aircraft is unserviceable, amber for restricted, grey for minor. It opens the Defects page. */
 function defectAlert(open) {
   const n = (sev) => open.filter((d) => d.severity === sev).length;
   const counts = [['unserviceable', 'unserviceable'], ['restricted', 'restricted'], ['minor', 'minor']].map(([k, l]) => n(k) && `${n(k)} ${l}`).filter(Boolean).join(' · ');
   const grounded = [...new Set(open.filter((d) => d.severity === 'unserviceable').map((d) => d.planeReg))];
-  return h('a', { class: 'defect-alert', href: '#/defects', 'aria-label': `${open.length} open ${open.length === 1 ? 'defect' : 'defects'}: ${counts}. Open the Defects page.` },
-    h('span', { class: 'defect-alert-icon', 'aria-hidden': 'true' }, '⚠'),
+  const tone = n('unserviceable') ? 'bad' : n('restricted') ? 'warn' : 'minor';
+  return h('a', { class: 'defect-alert ' + tone, href: '#/defects', 'aria-label': `${open.length} open ${open.length === 1 ? 'defect' : 'defects'}: ${counts}. Open the Defects page.` },
+    h('span', { class: 'defect-alert-icon', 'aria-hidden': 'true' }, tone === 'minor' ? 'ℹ' : '⚠'),
     h('span', 'defect-alert-text',
       h('b', null, `${open.length} open ${open.length === 1 ? 'defect' : 'defects'}`),
       h('span', null, counts),
@@ -138,11 +139,6 @@ export async function render(view) {
   // Open defects, worst first, then the newest.
   const open = defects.filter((d) => !d.closed)
     .sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9) || b.reportedAt.localeCompare(a.reportedAt));
-  // Unserviceable defects are always in view; restricted and minor ones are collapsed under them.
-  const grounded = open.filter((d) => d.severity === 'unserviceable');
-  const others = open.filter((d) => d.severity !== 'unserviceable');
-  const restricted = others.filter((d) => d.severity === 'restricted').length;
-  const minor = others.length - restricted;
   view.append(h('div', 'wrap',
     h('header', 'page-head', h('h1', null, 'Home'),
       h('div', 'bar', bookingClosed() ? h('button', { class: 'btn', type: 'button', disabled: true, title: bookingClosed() }, 'Booking closed') : h('a', { class: 'btn', href: '#/calendar' }, 'Book the aircraft'), isAdmin() && h('a', { class: 'btn', href: '#/noticeadmin' }, 'Manage notices'))),
@@ -157,13 +153,8 @@ export async function render(view) {
         h('div', 'bar', h('a', { class: 'btn small', href: '#/defects' }, 'All defects'), reportButton('btn small primary'))),
       h('section', 'panel',
         !open.length ? h('p', { class: 'note' }, 'No open defects. Found something wrong with an aircraft? Report it before the next flight.')
-          : [
-            grounded.length ? defectTable(defectRows(grounded)) : h('p', { class: 'note' }, 'No aircraft is unserviceable.'),
-            others.length > 0 && h('details', { class: 'home-more', open: userOpen.get('otherDefects') ?? false, ontoggle: remember('otherDefects') },
-              h('summary', null, `${others.length} other open ${others.length === 1 ? 'defect' : 'defects'}`, h('span', 'note', ` (${[restricted && `${restricted} restricted`, minor && `${minor} minor`].filter(Boolean).join(', ')})`)),
-              defectTable(defectRows(others.slice(0, HOME_DEFECTS)))),
-          ],
-        others.length > HOME_DEFECTS && h('p', 'note', h('a', { href: '#/defects' }, `See all ${open.length} open defects`))))));
+          : defectTable(defectRows(open.slice(0, HOME_DEFECTS))),
+        open.length > HOME_DEFECTS && h('p', 'note', h('a', { href: '#/defects' }, `See all ${open.length} open defects`))))));
 }
 
 /* ---------- administrators: manage notices ---------- */

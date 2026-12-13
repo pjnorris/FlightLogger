@@ -525,3 +525,47 @@ document.addEventListener('focusin', (e) => { const t = e.target; if (t instance
   document.addEventListener('pointerup', end);
   document.addEventListener('pointercancel', end);
 }
+
+/**
+ * Full-screen image viewer. `images` is a list of { src, name }; starts at `index`. Previous / next (buttons, arrow keys,
+ * swipe) when there are several; closes with the button, Esc or a click outside the picture.
+ */
+export function imageViewer(images, index = 0) {
+  if (!images.length) return;
+  let i = Math.min(Math.max(index, 0), images.length - 1);
+  const img = h('img', { class: 'iv-img', alt: '' });
+  const cap = h('div', 'iv-cap');
+  const many = images.length > 1;
+  const show = () => {
+    img.src = images[i].src; img.alt = images[i].name || 'Image';
+    cap.textContent = (images[i].name || '') + (many ? `  ·  ${i + 1} of ${images.length}` : '');
+  };
+  const step = (d) => { if (many) { i = (i + d + images.length) % images.length; show(); } };
+  const btn = (cls, label, text, fn) => h('button', { type: 'button', class: 'iv-btn ' + cls, 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); fn(); } }, text);
+  const dlg = h('dialog', { class: 'image-viewer', 'aria-label': 'Image' },
+    h('div', 'iv-stage', img),
+    btn('iv-close', 'Close', '✕', () => dlg.close()),
+    many && btn('iv-prev', 'Previous image', '‹', () => step(-1)),
+    many && btn('iv-next', 'Next image', '›', () => step(1)),
+    cap);
+  // A click anywhere but the picture or a button closes it.
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.classList.contains('iv-stage')) dlg.close(); });
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); });
+  let x0 = null;
+  dlg.addEventListener('touchstart', (e) => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+  dlg.addEventListener('touchend', (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); x0 = null; });
+  dlg.addEventListener('close', () => dlg.remove());
+  show();
+  document.body.append(dlg);
+  dlg.showModal();
+  dlg.querySelector('.iv-close').focus();
+}
+/** A plain click on one of these links opens the viewer; Ctrl/Cmd/middle click still opens a new tab. */
+export function viewerLinks(links) {
+  const list = links.map((a) => ({ src: a.href, name: a.title.replace(/ \(open full size\)$/, '') }));
+  links.forEach((a, n) => a.addEventListener('click', (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault(); imageViewer(list, n);
+  }));
+  return links;
+}

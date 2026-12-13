@@ -1,4 +1,4 @@
-import { S, api, app, activePlanes, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, isAdmin, isPhone, modal, planeReg, toast } from './common.js';
+import { S, api, app, activePlanes, cancelAction, confirmDialog, defaultPlaneId, fmtDateTime, form, h, isAdmin, isPhone, modal, planeReg, toast, imageViewer, viewerLinks } from './common.js';
 import { richEditor, richView } from './rich.js';
 
 /*
@@ -66,14 +66,18 @@ function photoField(existing = []) {
   const input = h('input', { type: 'file', accept: TYPES.join(','), multiple: true, hidden: true });
   const addBtn = h('button', { type: 'button', class: 'btn small', onclick: () => input.click() }, 'Add a photo');
   const count = () => keep.filter((k) => !k.removed).length + added.length;
+  // A thumbnail opens the photo full size in the viewer, with the others as previous / next.
+  const zoom = (img) => { img.classList.add('zoomable'); img.title = 'Open full size'; img.addEventListener('click', () => {
+    const all = [...list.querySelectorAll('img')]; imageViewer(all.map((x) => ({ src: x.src, name: x.alt.replace(/^Preview of /, '') })), all.indexOf(img));
+  }); return img; };
   const redraw = (note) => {
     list.replaceChildren(
       ...keep.filter((k) => !k.removed).map((k) => h('figure', 'fb-thumb',
-        h('img', { src: '/api/defects/images/' + k.id, alt: k.name }),
+        zoom(h('img', { src: '/api/defects/images/' + k.id, alt: k.name })),
         k.canRemove && h('button', { type: 'button', class: 'fb-x', title: 'Remove this photo', 'aria-label': 'Remove ' + k.name, onclick: () => { k.removed = true; redraw(); } }, '×'),
         h('figcaption', null, k.name))),
       ...added.map((p, i) => h('figure', 'fb-thumb',
-        h('img', { src: p.url, alt: 'Preview of ' + p.name }),
+        zoom(h('img', { src: p.url, alt: 'Preview of ' + p.name })),
         h('button', { type: 'button', class: 'fb-x', title: 'Remove this photo', 'aria-label': 'Remove ' + p.name, onclick: () => { added.splice(i, 1); redraw(); } }, '×'),
         h('figcaption', null, p.name))));
     addBtn.disabled = count() >= MAX_PHOTOS;
@@ -98,6 +102,41 @@ function photoField(existing = []) {
 }
 
 /* ---------- report and edit ---------- */
+/** The status and the details it needs (a date, who rectified it…), shown or hidden to suit the status. Administrators only. */
+function statusFields(d) {
+  const st = form([
+    { key: 'status', label: 'Status', type: 'select', options: STATUSES, value: d?.status ?? 'reported', span: 2 },
+    { key: 'scheduledFor', label: 'Scheduled for', type: 'date', value: d?.scheduledFor ?? '', span: 2 },
+    { key: 'deferredUntil', label: 'Deferred until', type: 'date', value: d?.deferredUntil ?? '', span: 2, hint: 'When it must be fixed by.' },
+    { key: 'rectifiedAt', label: 'When', type: 'datetime', value: d?.rectifiedAt || localNow(), span: 2 },
+    { key: 'rectifiedBy', label: 'By whom', value: d?.rectifiedBy || S.me.name, span: 2, placeholder: 'Engineer or maintenance organisation' },
+    { key: 'crsRef', label: 'Certificate of release to service (CRS)', value: d?.crsRef ?? '', span: 2, placeholder: 'Reference, if any' },
+    { key: 'rectification', label: 'Work done', type: 'textarea', value: d?.rectification ?? '', span: 4, max: 4000 },
+  ]);
+  st.inputs.rectification.rows = 3;
+  const show = () => {
+    const s = st.inputs.status.value;
+    const done = s === 'rectified' || s === 'no_fault';
+    const wrap = (k) => st.inputs[k].closest('.field');
+    wrap('scheduledFor').hidden = s !== 'scheduled';
+    wrap('deferredUntil').hidden = s !== 'deferred';
+    for (const k of ['rectifiedAt', 'rectifiedBy', 'crsRef', 'rectification']) wrap(k).hidden = !done;
+    wrap('rectifiedAt').querySelector('label').textContent = s === 'no_fault' ? 'Checked on' : 'Rectified on';
+    wrap('rectifiedBy').querySelector('label').textContent = s === 'no_fault' ? 'Checked by' : 'Rectified by';
+    wrap('rectification').querySelector('label').textContent = s === 'no_fault' ? 'What was checked' : 'Work done';
+  };
+  st.inputs.status.addEventListener('change', show);
+  show();
+  /** Whether anything differs from the defect as it is (only the fields the chosen status uses). */
+  st.changed = () => {
+    const v = st.values();
+    if (v.status !== (d?.status ?? 'reported')) return true;
+    const used = v.status === 'scheduled' ? ['scheduledFor'] : v.status === 'deferred' ? ['deferredUntil'] : (v.status === 'rectified' || v.status === 'no_fault') ? ['rectifiedAt', 'rectifiedBy', 'crsRef', 'rectification'] : [];
+    return used.some((k) => (v[k] ?? '') !== (d?.[k] ?? ''));
+  };
+  return st;
+}
+
 function defectDialog(d, images = [], onSaved) {
   const admin = isAdmin();
   const planes = admin ? S.planes.filter((p) => p.active) : activePlanes();
@@ -127,29 +166,7 @@ function defectDialog(d, images = [], onSaved) {
 
   let st = null;
   if (admin) {
-    st = form([
-      { key: 'status', label: 'Status', type: 'select', options: STATUSES, value: d?.status ?? 'reported', span: 2 },
-      { key: 'scheduledFor', label: 'Scheduled for', type: 'date', value: d?.scheduledFor ?? '', span: 2 },
-      { key: 'deferredUntil', label: 'Deferred until', type: 'date', value: d?.deferredUntil ?? '', span: 2, hint: 'When it must be fixed by.' },
-      { key: 'rectifiedAt', label: 'When', type: 'datetime', value: d?.rectifiedAt || localNow(), span: 2 },
-      { key: 'rectifiedBy', label: 'By whom', value: d?.rectifiedBy || S.me.name, span: 2, placeholder: 'Engineer or maintenance organisation' },
-      { key: 'crsRef', label: 'Certificate of release to service (CRS)', value: d?.crsRef ?? '', span: 2, placeholder: 'Reference, if any' },
-      { key: 'rectification', label: 'Work done', type: 'textarea', value: d?.rectification ?? '', span: 4, max: 4000 },
-    ]);
-    st.inputs.rectification.rows = 3;
-    const show = () => {
-      const s = st.inputs.status.value;
-      const done = s === 'rectified' || s === 'no_fault';
-      const wrap = (k) => st.inputs[k].closest('.field');
-      wrap('scheduledFor').hidden = s !== 'scheduled';
-      wrap('deferredUntil').hidden = s !== 'deferred';
-      for (const k of ['rectifiedAt', 'rectifiedBy', 'crsRef', 'rectification']) wrap(k).hidden = !done;
-      wrap('rectifiedAt').querySelector('label').textContent = s === 'no_fault' ? 'Checked on' : 'Rectified on';
-      wrap('rectifiedBy').querySelector('label').textContent = s === 'no_fault' ? 'Checked by' : 'Rectified by';
-      wrap('rectification').querySelector('label').textContent = s === 'no_fault' ? 'What was checked' : 'Work done';
-    };
-    st.inputs.status.addEventListener('change', show);
-    show();
+    st = statusFields(d);
     parts.push(h('h3', { class: 'sub' }, 'Status (administrators)'), st.el);
   }
 
@@ -191,17 +208,35 @@ export async function openDefect(id) {
       d.status === 'deferred' && d.deferredUntil && ['Deferred until', dmy(d.deferredUntil)],
     ].filter(Boolean);
     const done = d.status === 'rectified' || d.status === 'no_fault';
+    // Administrators update the status and comment right here, under the history: no need to open Edit.
     const addBox = isAdmin() ? h('textarea', { rows: 2, maxlength: 4000, placeholder: 'Add a comment (everyone can read it)…', 'aria-label': 'New comment' }) : null;
+    const stf = isAdmin() ? statusFields(d) : null;
+    const saveBtn = isAdmin() ? h('button', { class: 'btn small primary', type: 'button' }, 'Add comment') : null;
+    const relabel = () => { const c = stf.changed(), t = addBox.value.trim(); saveBtn.textContent = c && t ? 'Update status and comment' : c ? 'Update status' : 'Add comment'; };
+    if (isAdmin()) {
+      stf.el.addEventListener('input', relabel); stf.el.addEventListener('change', relabel); addBox.addEventListener('input', relabel);
+      saveBtn.addEventListener('click', async () => {
+        const c = stf.changed(), t = addBox.value.trim();
+        if (!c && !t) { toast('Choose a new status or write a comment.', true); return; }
+        saveBtn.disabled = true;
+        try {
+          show(c ? await api(`/api/defects/${d.id}/status`, 'POST', { ...stf.values(), comment: t }) : await api(`/api/defects/${d.id}/comments`, 'POST', { body: t }));
+          dirty = true; toast(c ? 'Status updated.' : 'Comment added.');
+        } catch (x2) { toast(x2.message, true); saveBtn.disabled = false; }
+      });
+    }
     const body = h('div', 'stack defect-detail',
       h('dl', 'facts', facts.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
       d.description ? richView(d.description, 'defect-desc') : h('p', { class: 'note' }, 'No description.'),
-      images.length > 0 && h('div', 'fb-shots', images.map((im) => h('a', { href: '/api/defects/images/' + im.id, target: '_blank', rel: 'noopener', title: im.name + ' (open full size)' },
-        h('img', { src: '/api/defects/images/' + im.id, alt: 'Photo: ' + im.name, loading: 'lazy' })))),
+      images.length > 0 && h('div', 'fb-shots thumbs', viewerLinks(images.map((im) => h('a', { href: '/api/defects/images/' + im.id, target: '_blank', rel: 'noopener', title: im.name + ' (open full size)' },
+        h('img', { src: '/api/defects/images/' + im.id, alt: 'Photo: ' + im.name, loading: 'lazy' }))))),
       done && h('section', 'defect-done',
         h('h3', { class: 'sub first' }, d.status === 'rectified' ? 'Rectified' : 'No fault found'),
         h('p', null, `${fmtDateTime(d.rectifiedAt)} by ${d.rectifiedBy}`),
         d.crsRef && h('p', null, 'Certificate of release to service: ' + d.crsRef),
         d.rectification && h('p', 'fb-message', d.rectification)),
+      // Administrators: the update form comes first, then the history it adds to.
+      isAdmin() && h('section', 'defect-update', h('h3', { class: 'sub' }, 'Update status or add a comment'), stf.el, h('div', 'field', h('label', null, 'Comment'), addBox), h('div', 'bar', saveBtn)),
       h('h3', { class: 'sub' }, 'History and comments'),
       h('ol', 'defect-log',
         h('li', 'defect-log-item status', h('span', 'note', fmtDateTime(isoLocal(d.createdAt))), ` Reported by ${d.reporterName || 'someone'}.`),
@@ -209,12 +244,6 @@ export async function openDefect(id) {
           h('span', 'note', `${fmtDateTime(isoLocal(c.createdAt))} · ${c.userName}`),
           h('div', c.kind === 'comment' ? 'fb-message' : null, c.body),
           isAdmin() && c.kind === 'comment' && h('button', { class: 'btn small danger', type: 'button', onclick: () => confirmDialog('Delete this comment?', c.body.slice(0, 200), 'Delete', async () => { show(await api('/api/defects/comments/' + c.id, 'DELETE')); dirty = true; }) }, 'Delete')))),
-      addBox && h('div', 'stack', addBox, h('div', 'bar', h('button', { class: 'btn small primary', type: 'button', onclick: async (e) => {
-        if (!addBox.value.trim()) { toast('Write a comment first.', true); return; }
-        e.target.disabled = true;
-        try { show(await api(`/api/defects/${d.id}/comments`, 'POST', { body: addBox.value })); dirty = true; toast('Comment added.'); }
-        catch (x2) { toast(x2.message, true); e.target.disabled = false; }
-      } }, 'Add comment'))),
       !d.canEdit && d.mine && d.closed && h('p', { class: 'note' }, 'This defect is closed. If the problem comes back, report it again.'),
       h('p', { class: 'note' }, `Last changed ${fmtDateTime(isoLocal(d.updatedAt))}${d.updatedByName ? ' by ' + d.updatedByName : ''}.`));
     dlg.dlg.querySelector('.dlg-body').replaceChildren(body, dlg.dlg.querySelector('.err'));

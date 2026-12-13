@@ -9,7 +9,7 @@ import { ValidationError, parseBooking, parseFeedback, parseFeedbackImages, pars
 
 /** The "About" box: who made the app and a short biography. The creator and biography can be changed in Settings, General. */
 import { readVersion } from '../version.ts';
-import { groundingDefect, openDefectWarnings } from './defects.ts';
+import { grounding, groundedBlock, groundedMessage, openDefectWarnings } from './defects.ts';
 import { localToday } from './notices.ts';
 
 const VERSION = readVersion();
@@ -110,9 +110,10 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     };
     const planes = store.listPlanes()
       .filter((p) => admin || (p.active && p.bookable))
-      .map((p) => ({ ...p, serviceDueT10: dueAt(p), unserviceable: !!groundingDefect(store, p.id) }))
+      // unserviceable: grounded with no end in sight; groundedUntil: out until a scheduled repair on that day, bookable after it.
+      .map((p) => { const g = grounding(store, p.id, localToday(ctx)); return { ...p, serviceDueT10: dueAt(p), unserviceable: !!g && g.until === null, groundedUntil: g?.until ?? '' }; })
       // Rates are costs: standard users do not get them.
-      .map((p) => (admin ? p : { id: p.id, registration: p.registration, description: p.description, home: p.home, active: p.active, bookable: p.bookable, isDefault: p.isDefault, serviceDueT10: p.serviceDueT10, unserviceable: p.unserviceable }));
+      .map((p) => (admin ? p : { id: p.id, registration: p.registration, description: p.description, home: p.home, active: p.active, bookable: p.bookable, isDefault: p.isDefault, serviceDueT10: p.serviceDueT10, unserviceable: p.unserviceable, groundedUntil: p.groundedUntil }));
     const allUsers = store.listUsers();
     const users = allUsers
       .filter((u) => u.status === 'active' || u.status === 'disabled')
@@ -222,7 +223,11 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     const planeId = c.req.query('plane') || undefined;
     return c.json({
       bookings: store.listBookings(from, to, planeId),
-      blocks: store.listBlocks(from).filter((b) => b.start < to && (!planeId || b.planeId === planeId)),
+      blocks: [
+        ...store.listBlocks(from).filter((b) => b.start < to && (!planeId || b.planeId === planeId)),
+        // An unserviceable aircraft waiting for a scheduled repair shows as unavailable up to the end of the repair day.
+        ...store.listPlanes().filter((p) => !planeId || p.id === planeId).map((p) => groundedBlock(store, p.id, localToday(ctx))).filter((b) => b && b.start < to && b.end > from),
+      ],
     });
   });
 
@@ -238,8 +243,8 @@ export function dataRoutes(app: Hono<Env>, ctx: Ctx) {
     const plane = store.getPlane(planeId);
     if (!plane || !plane.active) throw new ValidationError('Choose an active aircraft.');
     if (!admin && !plane.bookable) throw new ValidationError('That aircraft is not bookable.');
-    const grounded = unchanged ? undefined : groundingDefect(store, planeId);
-    if (grounded) throw new HttpError(409, `${plane.registration} is unserviceable (${grounded.title}) and cannot be booked until the defect is fixed.`);
+    const grounded = unchanged ? '' : groundedMessage(store, planeId, plane.registration, start, localToday(ctx));
+    if (grounded) throw new HttpError(409, grounded);
     const block = store.blockConflict(planeId, start, end);
     if (block) throw new HttpError(409, `${plane.registration} is unavailable then${block.reason ? ` (${block.reason})` : ''}.`);
     const clash = store.bookingConflict(planeId, start, end, ignoreId);

@@ -9,10 +9,10 @@ import { OpenSky, TOKEN_URL } from '../src/opensky.ts';
 import { FlightSync } from '../src/flightSync.ts';
 
 class FakeMailer extends Mailer {
-  sent: { to: string | string[]; subject: string; text: string }[] = [];
+  sent: { to: string | string[]; subject: string; text: string; html?: string }[] = [];
   on = true;
   override configured() { return this.on; }
-  override async send(to: string | string[], subject: string, text: string) { this.sent.push({ to, subject, text }); }
+  override async send(to: string | string[], subject: string, text: string, html?: string) { this.sent.push({ to, subject, text, html }); }
 }
 
 const mailers = new WeakMap<object, FakeMailer>();
@@ -113,6 +113,8 @@ test('only an admin can add someone: they start pending, are invited by email, a
   assert.equal(sent.res.status, 200, sent.text);
   assert.ok(sent.json.user.invitedAt);
   assert.equal(mailer.sent.at(-1)!.to, 'new@club.test');
+  assert.match(mailer.sent.at(-1)!.html ?? '', /Set up my account/, 'the invitation is HTML too');
+  assert.match(mailer.sent.at(-1)!.html ?? '', /href="http[^"]+\/login\?invite=[\w-]+"/);
   const first = inviteToken(mailer, 'new@club.test');
   assert.equal((await call(app, 'GET', '/api/invite?token=' + first)).json.email, 'new@club.test');
 
@@ -1349,6 +1351,9 @@ test('defects: pilots report and edit their own but cannot delete or set the sta
   assert.equal(mailer.sent.length, 1, 'the administrators are told');
   assert.match(mailer.sent[0]!.subject, /Defect on .*Left landing light inoperative/);
   assert.match(mailer.sent[0]!.text, /Flyable with restrictions/);
+  assert.match(mailer.sent[0]!.html ?? '', /New defect on/);
+  assert.match(mailer.sent[0]!.html ?? '', /<strong>pre-flight<\/strong>/, 'the sanitised description is kept as HTML');
+  assert.doesNotMatch(mailer.sent[0]!.html ?? '', /<script>/);
 
   // Everyone who can book the aircraft sees it, and its photo; the warning reaches the calendar.
   const list = (await call(app, 'GET', '/api/defects', undefined, sam.cookie)).json.defects;
@@ -1526,4 +1531,67 @@ test('an aircraft with an open unserviceable defect cannot be booked by anyone, 
   assert.equal(await state(pat.cookie), false);
   assert.equal((await call(app, 'POST', '/api/bookings', { ...slot, start: '2026-08-12T18:00', end: '2026-08-12T19:00' }, pat.cookie)).res.status, 201);
   assert.equal((await call(app, 'DELETE', '/api/bookings/' + bid, undefined, pat.cookie)).res.status, 200);
+});
+
+test('an unserviceable aircraft scheduled for repair is unavailable up to the repair day and bookable after it', async () => {
+  const { app, store } = setup('2026-08-01');
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const report = { planeId: plane.id, reportedAt: '2026-08-01T10:00', title: 'Flat tyre', description: '<p>Nose wheel.</p>', category: 'engine', severity: 'unserviceable' };
+  const id = (await call(app, 'POST', '/api/defects', report, pat.cookie)).json.defect.id;
+  const st = async () => (await call(app, 'GET', '/api/state', undefined, pat.cookie)).json.planes.find((p: any) => p.id === plane.id);
+  const book = (day: string) => call(app, 'POST', '/api/bookings', { planeId: plane.id, start: day + 'T09:00', end: day + 'T10:00', notes: '' }, pat.cookie);
+  // No repair date: grounded with no end, no unavailable period on the calendar.
+  assert.deepEqual([(await st()).unserviceable, (await st()).groundedUntil], [true, '']);
+  assert.equal((await book('2026-09-20')).res.status, 409);
+  // Scheduled for 5 August: out to the end of that day, bookable from the 6th.
+  assert.equal((await call(app, 'POST', `/api/defects/${id}/status`, { status: 'scheduled', scheduledFor: '2026-08-05' }, adminCookie)).res.status, 200);
+  assert.deepEqual([(await st()).unserviceable, (await st()).groundedUntil], [false, '2026-08-05']);
+  const refused = await book('2026-08-05');
+  assert.equal(refused.res.status, 409);
+  assert.match(refused.json.error, /until its repair on 05\/08\/2026\. It can be booked from 06\/08\/2026/);
+  assert.equal((await book('2026-08-06')).res.status, 201);
+  const cal = (await call(app, 'GET', `/api/bookings?month=2026-08&plane=${plane.id}`, undefined, pat.cookie)).json.blocks;
+  const blk = cal.find((b: any) => b.defectId === id);
+  assert.deepEqual([blk.start, blk.end], ['2026-08-01T00:00', '2026-08-06T00:00']);
+  assert.match(blk.reason, /Flat tyre \(repair 05\/08\/2026\)/);
+  // A second unserviceable defect with no date grounds it again with no end.
+  const id2 = (await call(app, 'POST', '/api/defects', { ...report, title: 'Cracked prop' }, pat.cookie)).json.defect.id;
+  assert.deepEqual([(await st()).unserviceable, (await st()).groundedUntil], [true, '']);
+  assert.equal((await call(app, 'GET', `/api/bookings?month=2026-08&plane=${plane.id}`, undefined, pat.cookie)).json.blocks.filter((b: any) => b.defectId).length, 0);
+  assert.equal((await call(app, 'POST', `/api/defects/${id2}/status`, { status: 'withdrawn' }, adminCookie)).res.status, 200);
+  // Minor and restricted defects never block, scheduled or not.
+  await call(app, 'POST', `/api/defects/${id}/status`, { status: 'rectified', rectifiedAt: '2026-08-01T12:00', rectifiedBy: 'Engineer', rectification: 'Replaced' }, adminCookie);
+  const m = (await call(app, 'POST', '/api/defects', { ...report, severity: 'minor', title: 'Scuffed seat' }, pat.cookie)).json.defect.id;
+  await call(app, 'POST', `/api/defects/${m}/status`, { status: 'scheduled', scheduledFor: '2026-08-04' }, adminCookie);
+  assert.deepEqual([(await st()).unserviceable, (await st()).groundedUntil], [false, '']);
+  assert.equal((await book('2026-08-03')).res.status, 201);
+});
+
+test('administrators change a defect status from the defect itself, with an optional comment, without re-sending the report', async () => {
+  const { app, store } = setup('2026-08-01');
+  const plane = store.listPlanes()[0]!;
+  const adminCookie = await login(app, 'boss@club.test', 'correct-horse-battery');
+  const pat = await makeUser(app, adminCookie);
+  const report = { planeId: plane.id, reportedAt: '2026-08-01T10:00', title: 'Door seal torn', description: '<p>Passenger side.</p>', category: 'doors', severity: 'minor' };
+  const id = (await call(app, 'POST', '/api/defects', report, pat.cookie)).json.defect.id;
+  const status = (b: object, cookie = adminCookie) => call(app, 'POST', `/api/defects/${id}/status`, b, cookie);
+
+  assert.equal((await status({ status: 'acknowledged' }, pat.cookie)).res.status, 403, 'pilots cannot');
+  assert.equal((await status({ status: 'reported' })).res.status, 400, 'nothing changed and no comment');
+  const ack = await status({ status: 'scheduled', scheduledFor: '2026-08-05', comment: 'Seal ordered.' });
+  assert.equal(ack.res.status, 200, ack.text);
+  assert.deepEqual([ack.json.defect.status, ack.json.defect.scheduledFor, ack.json.defect.title, ack.json.defect.description], ['scheduled', '2026-08-05', 'Door seal torn', '<p>Passenger side.</p>'], 'the report is untouched');
+  assert.deepEqual(ack.json.comments.map((c: any) => [c.kind, c.body]), [['status', 'Status changed from Reported to Scheduled for repair, for 05/08/2026.'], ['comment', 'Seal ordered.']]);
+  // Same status, new date: recorded as new details.
+  const moved = await status({ status: 'scheduled', scheduledFor: '2026-08-07' });
+  assert.match(moved.json.comments.at(-1).body, /^Scheduled for repair: details updated, for 07\/08\/2026\.$/);
+  // A comment on its own is fine too.
+  assert.equal((await status({ status: 'scheduled', scheduledFor: '2026-08-07', comment: 'Engineer booked.' })).json.comments.at(-1).body, 'Engineer booked.');
+  const done = await status({ status: 'rectified', rectification: 'Seal replaced.', crsRef: 'CRS 77' });
+  assert.equal(done.json.defect.status, 'rectified');
+  assert.equal(done.json.defect.rectifiedBy, 'Administrator', 'by whom defaults to the administrator');
+  assert.ok(done.json.defect.rectifiedAt);
+  assert.equal(done.json.defect.closed, true);
 });

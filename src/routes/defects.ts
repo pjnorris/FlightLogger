@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { baseUrl, HttpError, type Ctx, type Env } from '../ctx.ts';
 import type { Defect, Store, UserRec } from '../db.ts';
+import { renderEmail } from '../emailTemplate.ts';
 import { htmlToText } from '../richtext.ts';
 import { MAX_IMAGE_BYTES, ValidationError, imageType } from '../validate.ts';
 import { parseRich } from './notices.ts';
@@ -128,16 +129,46 @@ export function parseDefectImages(list: unknown): { id: string; name: string; mi
   });
 }
 
-/** Open defects that make an aircraft unserviceable or restricted, for the calendar and notice board warnings. */
-/** The open unserviceable defect that grounds this aircraft, if any. No one can book a grounded aircraft, administrators included. */
-export function groundingDefect(store: Store, planeId: string): Defect | undefined {
-  return store.listDefects().find((d) => d.planeId === planeId && d.severity === 'unserviceable' && !CLOSED_STATUSES.has(d.status));
+const nextDay = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+const dmy = (ymd: string) => ymd.split('-').reverse().join('/');
+
+/**
+ * How an aircraft is grounded by its open unserviceable defects, if it is. No one can book a grounded aircraft, administrators included.
+ * `until` is the last day it is out (YYYY-MM-DD) when every such defect is scheduled for repair on today or later: it can be booked from the
+ * day after. Otherwise `until` is null and it is grounded until the defects are fixed (a repair date that has passed counts as no date).
+ */
+export function grounding(store: Store, planeId: string, today: string): { defect: Defect; until: string | null } | undefined {
+  const open = store.listDefects().filter((d) => d.planeId === planeId && d.severity === 'unserviceable' && !CLOSED_STATUSES.has(d.status));
+  if (!open.length) return undefined;
+  const dated = (d: Defect) => d.status === 'scheduled' && !!d.scheduledFor && d.scheduledFor >= today;
+  const undated = open.find((d) => !dated(d));
+  if (undated) return { defect: undated, until: null };
+  const last = open.reduce((a, d) => (d.scheduledFor > a.scheduledFor ? d : a));
+  return { defect: last, until: last.scheduledFor };
 }
+
+/** Why a booking from `start` cannot be made on a grounded aircraft, or '' when it can. */
+export function groundedMessage(store: Store, planeId: string, reg: string, start: string, today: string): string {
+  const g = grounding(store, planeId, today);
+  if (!g) return '';
+  if (g.until === null) return `${reg} is unserviceable (${g.defect.title}) and cannot be booked until the defect is fixed.`;
+  const from = nextDay(g.until);
+  return start < from + 'T00:00' ? `${reg} is unserviceable (${g.defect.title}) until its repair on ${dmy(g.until)}. It can be booked from ${dmy(from)}.` : '';
+}
+
+/** The days a scheduled repair keeps an aircraft out, as an unavailable period for the calendar (today to the end of the repair day). */
+export function groundedBlock(store: Store, planeId: string, today: string) {
+  const g = grounding(store, planeId, today);
+  if (!g || g.until === null) return null;
+  return { id: 'defect-' + g.defect.id, planeId, start: today + 'T00:00', end: nextDay(g.until) + 'T00:00', reason: `Defect: ${g.defect.title} (repair ${dmy(g.until)})`, defectId: g.defect.id, defectTitle: g.defect.title };
+}
+
+/** Open defects that make an aircraft unserviceable or restricted, for the calendar and notice board warnings. */
 
 export function openDefectWarnings(store: Store, planeIds: Set<string>) {
   return store.listDefects()
     .filter((d) => !CLOSED_STATUSES.has(d.status) && d.severity !== 'minor' && planeIds.has(d.planeId))
-    .map((d) => ({ id: d.id, planeId: d.planeId, title: d.title, severity: d.severity, status: d.status, reportedAt: d.reportedAt }));
+    .map((d) => ({ id: d.id, planeId: d.planeId, title: d.title, severity: d.severity, status: d.status, scheduledFor: d.scheduledFor, reportedAt: d.reportedAt }));
 }
 
 export function defectRoutes(app: Hono<Env>, ctx: Ctx) {
@@ -170,19 +201,46 @@ export function defectRoutes(app: Hono<Env>, ctx: Ctx) {
   const removable = (u: UserRec, d: Defect, ids: unknown) =>
     Array.isArray(ids) ? store.listDefectImages(d.id).filter((im) => ids.includes(im.id) && (isAdmin(u) || im.userId === u.id)) : [];
 
+  /** The history entry for a status change, or for new details of the same status (a new date, say). */
+  const statusEntry = (me: UserRec, old: Defect, st: ReturnType<typeof parseDefectStatus>) => {
+    let note = st.status !== old.status ? `Status changed from ${label(DEFECT_STATUSES, old.status)} to ${label(DEFECT_STATUSES, st.status)}` : `${label(DEFECT_STATUSES, st.status)}: details updated`;
+    if (st.status === 'scheduled' && st.scheduledFor) note += `, for ${fmt(st.scheduledFor)}`;
+    if (st.status === 'deferred' && st.deferredUntil) note += `, until ${fmt(st.deferredUntil)}`;
+    if (DONE_STATUSES.has(st.status)) note += `: ${fmt(st.rectifiedAt)} by ${st.rectifiedBy}`;
+    return { id: randomUUID(), defectId: old.id, userId: me.id, userName: me.name, kind: 'status' as const, body: note + '.', createdAt: new Date().toISOString() };
+  };
+
   /** Emails the administrators about a new defect, when email is set up. Never holds up or fails the report. */
   const tellAdmins = (c: Context<Env>, d: Defect) => {
     if (!ctx.mailer.configured()) return;
     const to = store.listUsers().filter((u) => u.role === 'admin' && u.status === 'active' && u.email && u.id !== d.reportedBy).map((u) => u.email);
     if (!to.length) return;
-    const lines = [
-      `${d.reporterName} reported a defect on ${reg(d.planeId)}.`, '',
-      `Title: ${d.title}`, `Severity: ${label(DEFECT_SEVERITIES, d.severity)}`, `System: ${label(DEFECT_CATEGORIES, d.category)}`,
-      `Found: ${fmt(d.reportedAt)}${d.phase ? ' (' + label(DEFECT_PHASES, d.phase).toLowerCase() + ')' : ''}`,
-      d.location ? `Aircraft at: ${d.location}` : '', d.tachoT10 != null ? `Tacho: ${(d.tachoT10 / 10).toFixed(1)}` : '',
-      '', htmlToText(d.description), '', `Open it: ${baseUrl(ctx, c)}/#/defects/${d.id}`,
-    ].filter((l, i, a) => l !== '' || a[i - 1] !== '');
-    ctx.mailer.send(to, `Defect on ${reg(d.planeId)}: ${d.title}${d.severity === 'unserviceable' ? ' (UNSERVICEABLE)' : ''}`, lines.join('\n'))
+    const site = baseUrl(ctx, c);
+    const sev = label(DEFECT_SEVERITIES, d.severity);
+    const m = renderEmail({
+      preheader: `${d.reporterName} reported "${d.title}" on ${reg(d.planeId)} (${sev.toLowerCase()}).`,
+      heading: `New defect on ${reg(d.planeId)}`,
+      alert: d.severity === 'unserviceable' ? { tone: 'bad', text: `${reg(d.planeId)} is unserviceable: do not fly. Bookings are closed until the defect is fixed.` }
+        : d.severity === 'restricted' ? { tone: 'warn', text: `${reg(d.planeId)} can fly with restrictions.` } : undefined,
+      paragraphs: [`${d.reporterName} reported a defect. Please acknowledge it and set its status so pilots know what is happening.`],
+      details: ([
+        ['Defect', d.title],
+        ['Aircraft', reg(d.planeId)],
+        ['Severity', sev],
+        ['Part of the aircraft', label(DEFECT_CATEGORIES, d.category)],
+        ['Found', fmt(d.reportedAt) + (d.phase ? ` (${label(DEFECT_PHASES, d.phase).toLowerCase()})` : '')],
+        ['Reported by', d.reporterName],
+        d.location ? ['Aircraft at', d.location] : null,
+        d.tachoT10 != null ? ['Tacho', (d.tachoT10 / 10).toFixed(1)] : null,
+        d.techlogRef ? ['Tech log entry', d.techlogRef] : null,
+      ] as ([string, string] | null)[]).filter((x): x is [string, string] => !!x),
+      // The description was rebuilt from an allowlist when it was saved (src/richtext.ts), so it is safe to include as HTML.
+      quote: d.description ? { title: 'Description', html: d.description, text: htmlToText(d.description) } : undefined,
+      button: { label: 'Open the defect', url: `${site}/#/defects/${d.id}` },
+      reason: 'you are an administrator of the flight log and a defect was reported',
+      site,
+    });
+    ctx.mailer.send(to, `Defect on ${reg(d.planeId)}: ${d.title}${d.severity === 'unserviceable' ? ' (UNSERVICEABLE)' : ''}`, m.text, m.html)
       .catch((e) => console.warn('Defect email not sent:', e?.message ?? e));
   };
 
@@ -243,18 +301,12 @@ export function defectRoutes(app: Hono<Env>, ctx: Ctx) {
     if (isAdmin(me)) {
       const st = parseDefectStatus(b, me.name);
       d = { ...d, ...st };
-      if (st.status !== old.status) {
-        let note = `Status changed from ${label(DEFECT_STATUSES, old.status)} to ${label(DEFECT_STATUSES, st.status)}`;
-        if (st.status === 'scheduled' && st.scheduledFor) note += `, for ${fmt(st.scheduledFor)}`;
-        if (st.status === 'deferred' && st.deferredUntil) note += `, until ${fmt(st.deferredUntil)}`;
-        if (DONE_STATUSES.has(st.status)) note += `: ${fmt(st.rectifiedAt)} by ${st.rectifiedBy}`;
-        statusNote = { id: randomUUID(), defectId: d.id, userId: me.id, userName: me.name, kind: 'status', body: note + '.', createdAt: new Date().toISOString() };
-      }
+      statusNote = st.status !== old.status ? statusEntry(me, old, st) : null;
     }
     // Check everything before changing anything.
     const add = parseDefectImages(b?.images), drop = removable(me, d, b?.removeImages);
     if (store.listDefectImages(d.id).length - drop.length + add.length > MAX_DEFECT_IMAGES) throw new ValidationError(`A defect can have up to ${MAX_DEFECT_IMAGES} photos.`);
-    if (isAdmin(me) && d.status !== old.status) store.addDefectComment(statusNote!);
+    if (statusNote) store.addDefectComment(statusNote);
     for (const im of drop) store.deleteDefectImage(im.id);
     for (const im of add) store.addDefectImage(d.id, me.id, im);
     store.saveDefect(d);
@@ -267,6 +319,24 @@ export function defectRoutes(app: Hono<Env>, ctx: Ctx) {
     visible(c, c.req.param('id'));
     store.deleteDefect(c.req.param('id'));
     return c.json({ ok: true });
+  });
+
+  /** Administrators: change the status (and its details) from the defect itself, with an optional comment, without re-sending the report. */
+  app.post('/api/defects/:id/status', async (c) => {
+    const me = c.get('user');
+    if (!isAdmin(me)) return c.json({ error: 'Only an administrator can change the status.' }, 403);
+    const old = visible(c, c.req.param('id'));
+    const b = await c.req.json();
+    const st = parseDefectStatus(b, me.name);
+    const comment = text(b?.comment, 4000);
+    const keys = ['status', 'scheduledFor', 'deferredUntil', 'rectifiedAt', 'rectifiedBy', 'rectification', 'crsRef'] as const;
+    const changed = keys.some((k) => st[k] !== old[k]);
+    if (!changed && !comment) throw new ValidationError('Choose a new status or write a comment.');
+    const now = new Date().toISOString();
+    if (changed) store.addDefectComment(statusEntry(me, old, st));
+    if (comment) store.addDefectComment({ id: randomUUID(), defectId: old.id, userId: me.id, userName: me.name, kind: 'comment', body: comment, createdAt: now });
+    store.saveDefect({ ...old, ...st, updatedAt: now, updatedByName: me.name });
+    return c.json(full(me, store.getDefect(old.id)!));
   });
 
   app.post('/api/defects/:id/comments', async (c) => {

@@ -105,7 +105,12 @@ export async function render(view) {
     const segs = [];
     const minutesOf = (t) => (t <= dayStart ? 0 : t >= dayEnd ? 1440 : Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)));
     const addSeg = (b, cls) => { const a = minutesOf(b.start), z = minutesOf(b.end); if (z > a) segs.push(h('i', { class: cls, style: `left:${(a / 14.4).toFixed(2)}%;width:${((z - a) / 14.4).toFixed(2)}%` })); };
-    for (const b of blocks) if (b.start < dayEnd && b.end > dayStart) items.push(h('div', { class: 'chip block', title: b.reason }, 'Unavailable' + (b.reason ? ': ' + b.reason : '')));
+    for (const b of blocks) {
+      if (!(b.start < dayEnd && b.end > dayStart)) continue;
+      // Out until a scheduled defect repair: the chip opens the defect.
+      if (b.defectId) items.push(h('a', { class: 'chip block defect', href: '#/defects/' + b.defectId, title: 'Unavailable. ' + b.reason + '. Click to see the defect.', onclick: (e) => e.stopPropagation() }, 'Unserviceable: ' + b.defectTitle));
+      else items.push(h('div', { class: 'chip block', title: b.reason }, 'Unavailable' + (b.reason ? ': ' + b.reason : '')));
+    }
     for (const b of bookings) {
       if (!(b.start < dayEnd && b.end > dayStart)) continue;
       addSeg(b, b.kind === 'maintenance' ? 'x' : b.userId === S.me.id ? 'm' : 'b'); // the 24 hour bar always shows everything that is taken
@@ -188,6 +193,8 @@ export async function render(view) {
       h('span', null, 'The bar in each day is its 24 hours: coloured is taken, grey is free.'), h('span', null, isPhone() ? 'Tap a day to see it, then book it.' : 'Click a day to book it, or a booking to see or change it.'))));
 }
 
+const dmy = (ymd) => ymd.split('-').reverse().join('/');
+const dayAfter = (ymd) => iso(new Date(Number(ymd.slice(0, 4)), Number(ymd.slice(5, 7)) - 1, Number(ymd.slice(8, 10)) + 1));
 const dayLong = (dt) => new Date(dt.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const dayShort = (dt) => new Date(dt.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 /** "Sunday 7 June 2026, 09:00 to 12:00", or both days when the booking spans midnight. */
@@ -208,6 +215,9 @@ function openBooking(b, date) {
   // A new booking starts on an aircraft that can fly.
   const flyable = flyablePlanes();
   const startPlane = b?.planeId ?? (plane(planeId)?.unserviceable && flyable.length ? flyable[0].id : planeId);
+  // Out until a scheduled repair: a new booking starts the day after it.
+  const bookableFrom = (pid) => (plane(pid)?.groundedUntil ? dayAfter(plane(pid).groundedUntil) : '');
+  if (!b && bookableFrom(startPlane) > date) date = bookableFrom(startPlane);
   const instructors = S.users.filter((u) => (u.id === b?.instructorId) || ((!u.status || u.status === 'active') && u.instructor && u.id !== (b?.userId ?? S.me.id)));
 
   if (b && !editable) {
@@ -224,7 +234,7 @@ function openBooking(b, date) {
   }
 
   const f = form([
-    { key: 'planeId', label: 'Aircraft', type: 'select', options: optionsOf(planes, (p) => p.registration + (p.unserviceable ? ' (unserviceable)' : '')), value: startPlane, span: 4 },
+    { key: 'planeId', label: 'Aircraft', type: 'select', options: optionsOf(planes, (p) => p.registration + (p.unserviceable ? ' (unserviceable)' : p.groundedUntil ? ` (unserviceable until ${dmy(p.groundedUntil)})` : '')), value: startPlane, span: 4 },
     { key: 'userId', label: 'Pilot', type: 'select', options: optionsOf(activeUsers(), (u) => u.name), value: b?.userId ?? S.me.id, span: 2, hidden: !admin },
     { key: 'kind', label: 'Type', type: 'select', options: [['booking', 'Booking'], ['maintenance', 'Maintenance']], value: b?.kind ?? 'booking', span: 2, hidden: !admin },
     { key: 'start', label: 'From', type: 'datetime', minuteStep: 15, min: b ? undefined : todayISO() + 'T00:00', value: b?.start ?? `${date}T09:00`, span: 2 },
@@ -239,9 +249,11 @@ function openBooking(b, date) {
   const keepsSlot = (v) => b && v.planeId === b.planeId && v.start === b.start && v.end === b.end; // an existing slot may stay
   for (const o of f.inputs.planeId.options) if (plane(o.value)?.unserviceable && o.value !== b?.planeId) o.disabled = true;
   const syncGround = () => {
-    const g = plane(f.inputs.planeId.value)?.unserviceable;
-    groundNote.hidden = !g;
-    groundNote.textContent = !g ? '' : b ? 'This aircraft is unserviceable. You can keep this booking or cancel it, but not move it.' : 'This aircraft is unserviceable and cannot be booked.';
+    const p = plane(f.inputs.planeId.value);
+    const g = p?.unserviceable;
+    groundNote.hidden = !g && !p?.groundedUntil;
+    groundNote.textContent = g ? (b ? 'This aircraft is unserviceable. You can keep this booking or cancel it, but not move it.' : 'This aircraft is unserviceable and cannot be booked.')
+      : p?.groundedUntil ? `This aircraft is unserviceable until its repair on ${dmy(p.groundedUntil)}. It can be booked from ${dmy(dayAfter(p.groundedUntil))}.` : '';
   };
   f.inputs.planeId.addEventListener('change', syncGround);
   allDayToggle(f.inputs.start, f.inputs.end, f.inputs.allDay);
@@ -281,6 +293,8 @@ function openBooking(b, date) {
     if (!v.start || !v.end) throw new Error('Enter a start and end time.');
     if (v.end <= v.start) throw new Error('The booking must end after it starts.');
     if (plane(v.planeId)?.unserviceable && !keepsSlot(v)) throw new Error(`${planeReg(v.planeId)} is unserviceable and cannot be booked until the defect is fixed.`);
+    const from = bookableFrom(v.planeId);
+    if (from && v.start < from + 'T00:00' && !keepsSlot(v)) throw new Error(`${planeReg(v.planeId)} is unserviceable until its repair on ${dmy(plane(v.planeId).groundedUntil)}. It can be booked from ${dmy(from)}.`);
     const body = { planeId: v.planeId, instructorId: v.kind === 'maintenance' ? '' : v.instructorId, kind: admin ? v.kind : undefined, userId: admin ? v.userId : undefined, start: v.start, end: v.end, notes: v.notes };
     await (b ? api('/api/bookings/' + b.id, 'PUT', body) : api('/api/bookings', 'POST', body));
     toast(b ? 'Booking updated.' : 'Booking made.');

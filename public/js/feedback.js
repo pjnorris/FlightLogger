@@ -1,4 +1,4 @@
-import { S, api, app, cancelAction, confirmDialog, fmtDateTime, form, h, modal, toast } from './common.js';
+import { S, api, app, cancelAction, confirmDialog, fmtDateTime, form, h, modal, toast, viewerLinks } from './common.js';
 
 /** Keep the keys in step with FEEDBACK_CATEGORIES in src/validate.ts. */
 export const CATEGORIES = [
@@ -122,8 +122,8 @@ export async function render(view) {
         h('span', 'fb-preview', x.message.replace(/\s+/g, ' '))),
       h('div', 'rn-body',
         h('p', 'fb-message', x.message),
-        x.images.length > 0 && h('div', 'fb-shots', x.images.map((im) => h('a', { href: '/api/admin/feedback/images/' + im.id, target: '_blank', rel: 'noopener', title: im.name + ' (open full size)' },
-          h('img', { src: '/api/admin/feedback/images/' + im.id, alt: 'Screenshot: ' + im.name, loading: 'lazy' })))),
+        x.images.length > 0 && h('div', 'fb-shots', viewerLinks(x.images.map((im) => h('a', { href: '/api/admin/feedback/images/' + im.id, target: '_blank', rel: 'noopener', title: im.name + ' (open full size)' },
+          h('img', { src: '/api/admin/feedback/images/' + im.id, alt: 'Screenshot: ' + im.name, loading: 'lazy' }))))),
         meta && h('p', { class: 'note' }, meta),
         h('div', 'row-actions',
           h('button', { class: 'btn small ' + (acked ? '' : 'primary'), type: 'button', onclick: async () => { await api(`/api/admin/feedback/${x.id}/acknowledge`, 'POST', { acknowledged: !acked }); toast(acked ? 'Marked as new.' : 'Acknowledged.'); await app.rerender(); } }, acked ? 'Mark as new' : 'Acknowledge'),

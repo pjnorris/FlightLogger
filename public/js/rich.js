@@ -1,4 +1,4 @@
-import { h } from './common.js';
+import { h, imageViewer } from './common.js';
 
 /*
  * Rich text: a small editor (headings, bold, italic, underline, strike, lists, quote, links, rule, undo) and a viewer.
@@ -73,7 +73,16 @@ export const isBlank = (html) => !parse(html).textContent.trim() && !/<(hr|img|v
 
 /** Shows stored rich text. With `media`, uploaded photos and videos are shown at their chosen size. */
 export function richView(html, cls = '', opts = {}) {
-  return copyClean(parse(html), h('div', { class: 'rich ' + cls }), { media: opts.media });
+  const box = copyClean(parse(html), h('div', { class: 'rich ' + cls }), { media: opts.media });
+  // Photos open in the image viewer, with the others in the same text as previous / next.
+  const imgs = [...box.querySelectorAll('img[data-size]')];
+  imgs.forEach((im, n) => {
+    im.classList.add('zoomable'); im.tabIndex = 0; im.setAttribute('role', 'button'); im.title = 'Open full size';
+    const open = () => imageViewer(imgs.map((x) => ({ src: x.getAttribute('src'), name: x.alt })), n);
+    im.addEventListener('click', open);
+    im.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  });
+  return box;
 }
 
 /** Plain text of rich text, for previews in a list. */
